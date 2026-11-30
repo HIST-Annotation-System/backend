@@ -163,6 +163,21 @@ def test_changing_the_metric_or_threshold_judges_the_hotspot_again(world: World)
     assert not world.reannotated()
 
 
+def test_ac1_is_stored_and_worked_out_again_when_missing(world: World) -> None:
+    for user in world.users[:3]:
+        world.finish(user)
+    agreement = world.reannotation.get(world.hotspot.id, world.admin)
+    assert agreement.ac1 == 1.0
+    assert agreement.annotators is not None and all(item.ac1_without == 1.0 for item in agreement.annotators)
+
+    # An agreement worked out before AC1 existed is worked out again once AC1 decides.
+    assert world.hotspot.agreement is not None
+    world.hotspot.agreement.ac1 = None
+    world.reannotation.update_settings(world.organization.id, AgreementSettings(metric=AgreementMetric.AC1, threshold=0.6))
+    assert world.hotspot.agreement.ac1 == 1.0
+    assert world.reannotated()
+
+
 def test_a_fourth_annotator_counts_too(world: World) -> None:
     for user in world.users[:3]:
         world.finish(user)

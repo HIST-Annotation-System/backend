@@ -89,15 +89,21 @@ class HotspotReannotationService:
         return AgreementSettings(metric=organization.agreement_metric, threshold=organization.agreement_threshold)
 
     def update_settings(self, organization_id: int, settings: AgreementSettings) -> AgreementSettings:
-        """Judges the organization's hotspots again by the new settings, from the figures already worked out."""
+        """Judges the organization's hotspots again by the new settings, from the figures already worked out (or, when
+        the chosen one was not worked out yet, from the cells)."""
         organization = self._require_organization(organization_id)
         organization.agreement_metric, organization.agreement_threshold = settings.metric, settings.threshold
         hotspots = list(self._hotspots.list_judged(organization_id))
         for hotspot in hotspots:
             agreement = hotspot.agreement
-            if agreement is not None:
-                agreement.metric, agreement.threshold = settings.metric, settings.threshold
-                self._apply(hotspot, (metric_value(agreement) or 0) >= settings.threshold, None)
+            if agreement is None:
+                continue
+            agreement.metric, agreement.threshold = settings.metric, settings.threshold
+            value = metric_value(agreement)
+            if value is None:
+                self._judge(hotspot, None)
+            else:
+                self._apply(hotspot, value >= settings.threshold, None)
         self._hotspots.save_all(hotspots)
         self._organizations.save(organization)
         return settings
@@ -113,7 +119,7 @@ class HotspotReannotationService:
         self._hotspots.save_all([hotspot])
         return self._read(hotspot, user)
 
-    def _judge(self, hotspot: Hotspot, actor: Account) -> None:
+    def _judge(self, hotspot: Hotspot, actor: Account | None) -> None:
         """Works out the agreement of those who confirmed, and with it whether the hotspot is fully reannotated."""
         confirmed = confirmed_of(hotspot)
         if len(confirmed) < MIN_CONFIRMED:
@@ -128,10 +134,11 @@ class HotspotReannotationService:
         result = compute([_cell(item) for item in annotations if item.source == AnnotationSource.MODEL], layers)
         organization = self._organization_of(hotspot)
         agreement = hotspot.agreement or HotspotAgreement(hotspot_id=hotspot.id)
-        agreement.kappa, agreement.iou = result.kappa, result.iou
+        agreement.kappa, agreement.ac1, agreement.iou = result.kappa, result.ac1, result.iou
         agreement.per_annotator = {
             str(account_id): {
                 "kappa_without": figures.kappa_without,
+                "ac1_without": figures.ac1_without,
                 "iou_without": figures.iou_without,
                 "iou_with_rest": figures.iou_with_rest,
                 "changes": figures.changes,

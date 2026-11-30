@@ -21,6 +21,8 @@ class ReannotationSummary(BaseModel):
     metric: AgreementMetric | None = None
     threshold: float | None = None
     kappa: float | None = None
+    ac1: float | None = None
+    # Jaccard index (IoU).
     iou: float | None = None
 
 
@@ -39,6 +41,8 @@ class AnnotatorFiguresRead(BaseModel):
     username: str
     full_name: str | None
     kappa_without: float
+    # Null for agreements worked out before AC1 was added.
+    ac1_without: float | None = None
     iou_without: float
     iou_with_rest: float
     # unchanged / reshaped / relabeled / added: ids of their own cells; removed: ids of the model's cells.

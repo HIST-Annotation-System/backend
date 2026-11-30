@@ -58,6 +58,8 @@ class HotspotAgreement(Base):
 
     hotspot_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hotspots.id", ondelete="CASCADE"), primary_key=True)
     kappa: Mapped[float | None] = mapped_column(Float)
+    # Gwet's AC1; null for agreements worked out before it was added.
+    ac1: Mapped[float | None] = mapped_column(Float)
     iou: Mapped[float | None] = mapped_column(Float)
     # Account id -> that annotator's figures and changes against the model (see app.services.agreement).
     per_annotator: Mapped[dict[str, Any]] = mapped_column(JsonType)

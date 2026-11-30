@@ -408,7 +408,9 @@ class TestReannotationRead:
         assert full_name_of(factory.account(with_profile=False)) is None
 
     def test_metric_value_follows_the_metric(self) -> None:
-        agreement = HotspotAgreement(kappa=0.3, iou=0.7, metric=AgreementMetric.KAPPA)
+        agreement = HotspotAgreement(kappa=0.3, ac1=0.5, iou=0.7, metric=AgreementMetric.KAPPA)
         assert metric_value(agreement) == 0.3
+        agreement.metric = AgreementMetric.AC1
+        assert metric_value(agreement) == 0.5
         agreement.metric = AgreementMetric.IOU
         assert metric_value(agreement) == 0.7

@@ -20,7 +20,6 @@ from app.exceptions.errors import (
 )
 from app.models.account import Account, Role
 from app.models.hotspot import Hotspot, HotspotBatch, HotspotBatchStatus, HotspotFeature, HotspotFolder
-from app.models.organization import AgreementMetric
 from app.models.priority_weight import PriorityComponent
 from app.models.slide import Slide
 from app.repositories.hotspots import HotspotRepository
@@ -50,6 +49,7 @@ from app.services.hotspot_images import (
     render_thumbnail,
 )
 from app.services.priority import cell_count, cell_density, estimated_priorities
+from app.services.reannotation_read import metric_value
 from app.services.slide_analysis import MEDIA_TYPE_JPEG
 from app.services.slides import SlideService, require_slide
 from app.services.storage import ObjectStorage
@@ -99,7 +99,7 @@ def _disagreement(hotspot: Hotspot) -> float | None:
     agreement = hotspot.agreement
     if agreement is None:
         return None
-    value = agreement.iou if agreement.metric == AgreementMetric.IOU else agreement.kappa
+    value = metric_value(agreement)
     return None if value is None else 1 - value
 
 
