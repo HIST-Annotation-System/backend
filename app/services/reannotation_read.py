@@ -17,7 +17,11 @@ def full_name_of(account: Account) -> str | None:
 
 
 def metric_value(agreement: HotspotAgreement) -> float | None:
-    return agreement.kappa if agreement.metric == AgreementMetric.KAPPA else agreement.iou
+    return {
+        AgreementMetric.KAPPA: agreement.kappa,
+        AgreementMetric.AC1: agreement.ac1,
+        AgreementMetric.IOU: agreement.iou,
+    }[agreement.metric]
 
 
 def confirmed_of(hotspot: Hotspot) -> list[HotspotReannotation]:
@@ -35,6 +39,7 @@ def summary_of(hotspot: Hotspot, viewer: Account | None) -> ReannotationSummary:
         metric=agreement.metric if agreement else None,
         threshold=agreement.threshold if agreement else None,
         kappa=agreement.kappa if agreement else None,
+        ac1=agreement.ac1 if agreement else None,
         iou=agreement.iou if agreement else None,
     )
 

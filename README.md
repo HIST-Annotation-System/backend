@@ -231,9 +231,10 @@ either a cell of a cell type or an excluded area. They export as GeoJSON with Qu
 ### Reannotation and agreement
 
 Several annotators can reannotate the same hotspot, each in a layer of their own started from the model's cells
-(`app/services/hotspot_reannotation.py`). Once enough have confirmed their layer, their agreement (Fleiss' kappa or IoU,
-`app/services/agreement.py`) is compared with the organization's threshold to decide whether the hotspot counts as
-reannotated.
+(`app/services/hotspot_reannotation.py`). Once enough have confirmed their layer, their agreement (Fleiss' kappa,
+Gwet's AC1 or the Jaccard index (IoU) over the cells whose outline someone changed, `app/services/agreement.py`) is
+compared with the organization's threshold to decide whether the hotspot counts as reannotated. The metrics are
+explained with worked examples in `other/agreement-metrics.md`.
 
 ### Cell segmentation
 

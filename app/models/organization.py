@@ -12,6 +12,7 @@ class AgreementMetric(enum.StrEnum):
     """What an organization's threshold applies to."""
 
     KAPPA = "kappa"
+    AC1 = "ac1"
     IOU = "iou"
 
 
