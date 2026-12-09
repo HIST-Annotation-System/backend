@@ -210,18 +210,14 @@ class StatsRepository:
             .order_by(Tag.dimension.is_(None), Tag.dimension.desc(), Tag.weight.desc(), Tag.name)
         )
         if self.organization_id is not None:
-            statement = statement.where(
-                or_(Tag.organization_id.is_(None), Tag.organization_id == self.organization_id)
-            )
+            statement = statement.where(or_(Tag.organization_id.is_(None), Tag.organization_id == self.organization_id))
         return self._session.execute(statement).all()
 
     def daily_counts(self, column: Any, since: datetime, *where: ColumnElement[bool]) -> dict[date, int]:
         """Day (in the database time zone) -> rows whose `column` timestamp falls on it, from `since` on, among
         those matching `where`."""
         day: ColumnElement[date] = func.date(column)
-        rows = self._session.execute(
-            select(day, func.count()).where(column >= since, *where).group_by(day)
-        ).all()
+        rows = self._session.execute(select(day, func.count()).where(column >= since, *where).group_by(day)).all()
         return {_as_date(value): count for value, count in rows}
 
     def _count_by(self, statement: Any) -> dict[int, int]:

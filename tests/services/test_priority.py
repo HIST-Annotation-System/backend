@@ -63,9 +63,7 @@ def test_priority_averages_percentile_ranks_by_weight() -> None:
 
 def test_a_missing_component_is_scored_from_the_rest() -> None:
     unsegmented = hotspot({"entropy": 5.0})
-    segmented = hotspot(
-        {"entropy": 5.0}, segmentation_status=SegmentationStatus.DONE, model_cell_count=20, mpp=0.5
-    )
+    segmented = hotspot({"entropy": 5.0}, segmentation_status=SegmentationStatus.DONE, model_cell_count=20, mpp=0.5)
     weights = {PriorityComponent.ENTROPY: 1.0, PriorityComponent.CELL_DENSITY: 1.0}
     priorities = estimated_priorities([unsegmented, segmented], weights)
     # Entropy ties at 0.5; the lone cell density ranks 0.5 too; the unsegmented one just keeps its entropy rank.

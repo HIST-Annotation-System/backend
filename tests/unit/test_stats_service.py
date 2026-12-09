@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from conftest import Factory
 from sqlalchemy.orm import Session
 
 from app.models import Role
@@ -8,7 +9,6 @@ from app.models.slide import Slide, SlideStatus
 from app.models.tag import HotspotTag, TagDimension
 from app.repositories.stats import StatsRepository, _as_date
 from app.services.stats import ACTIVITY_DAYS, StatsService
-from conftest import Factory
 
 NOW = datetime(2026, 3, 10, 12, tzinfo=UTC)
 
@@ -77,8 +77,16 @@ def test_accounts_and_slides(service: StatsService, factory: Factory, session: S
     factory.account(Role.ANNOTATOR, org)
     factory.account(Role.ORG_ADMIN, org)  # counted with the admins
     for status, size in ((SlideStatus.READY, 100), (SlideStatus.READY, 50), (SlideStatus.FAILED, None)):
-        session.add(Slide(name="s", original_filename="s.svs", storage_key=f"k{size}{status}", status=status,
-                          file_size_bytes=size, organization_id=org.id))
+        session.add(
+            Slide(
+                name="s",
+                original_filename="s.svs",
+                storage_key=f"k{size}{status}",
+                status=status,
+                file_size_bytes=size,
+                organization_id=org.id,
+            )
+        )
     session.flush()
 
     stats = service.get_stats(NOW)
@@ -126,8 +134,14 @@ def test_scoped_to_one_organization(factory: Factory, session: Session) -> None:
             HotspotTag(hotspot_id=own_hotspot.id, tag_id=core.id, added_by_id=member.id),
             HotspotTag(hotspot_id=foreign_hotspot.id, tag_id=core.id, added_by_id=outsider.id),
             HotspotTag(hotspot_id=foreign_hotspot.id, tag_id=foreign_tag.id, added_by_id=outsider.id),
-            Slide(name="s", original_filename="s.svs", storage_key="k-theirs", status=SlideStatus.READY,
-                  file_size_bytes=10, organization_id=theirs.id),
+            Slide(
+                name="s",
+                original_filename="s.svs",
+                storage_key="k-theirs",
+                status=SlideStatus.READY,
+                file_size_bytes=10,
+                organization_id=theirs.id,
+            ),
         ]
     )
     session.flush()

@@ -55,9 +55,7 @@ def render_thumbnail(slide: openslide.AbstractSlide, tissue_bbox: dict[str, int]
     return encode_jpeg(read_region_image(slide, x0, y0, side, side, THUMBNAIL_SIZE))
 
 
-def _square_crop(
-    x: int, y: int, width: int, height: int, slide_width: int, slide_height: int
-) -> tuple[int, int, int]:
+def _square_crop(x: int, y: int, width: int, height: int, slide_width: int, slide_height: int) -> tuple[int, int, int]:
     """A square (x, y, side) centered on the given box.
 
     Clamped to start within the slide only when the square actually fits inside it in that

@@ -1,11 +1,15 @@
 import enum
 from datetime import datetime
+from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
 from app.models.organization import Organization
+
+if TYPE_CHECKING:
+    from app.models.profile import AnnotatorProfile
 
 
 class Role(str, enum.Enum):
@@ -24,9 +28,7 @@ class Account(Base):
     role: Mapped[Role] = mapped_column(Enum(Role), nullable=False, default=Role.ANNOTATOR)
     is_first_login: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     # Null only for system administrators.
-    organization_id: Mapped[int | None] = mapped_column(
-        ForeignKey("organizations.id", ondelete="RESTRICT"), index=True
-    )
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), index=True)
 
     # Relationships
     organization: Mapped["Organization | None"] = relationship(lazy="joined")

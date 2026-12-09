@@ -1,7 +1,7 @@
 import hashlib
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from functools import cache
 
@@ -46,7 +46,7 @@ def hash_refresh_token(token: str) -> str:
 
 def _as_utc(value: datetime) -> datetime:
     # SQLite (the unit tests) returns naive datetimes; PostgreSQL returns aware ones.
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 class AuthService:
@@ -70,14 +70,14 @@ class AuthService:
         return account if self.verify_password(password, account.hashed_password) else None
 
     def create_access_token(self, subject: int, role: str) -> str:
-        expire = datetime.now(timezone.utc) + timedelta(minutes=self.settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        expire = datetime.now(UTC) + timedelta(minutes=self.settings.ACCESS_TOKEN_EXPIRE_MINUTES)
         to_encode = {"exp": expire, "sub": str(subject), "role": role}
         return str(jwt.encode(to_encode, self.settings.JWT_SECRET, algorithm=self.settings.JWT_ALGORITHM))
 
     def create_refresh_token(self, account_id: int) -> str:
         """Starts a session: returns the new token, of which only the hash is stored. Also deletes the account's
         expired tokens, which have nothing left to do."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.refresh_token_repo.delete_expired(account_id, now)
         token = secrets.token_urlsafe(32)
         expires_at = now + timedelta(days=self.settings.REFRESH_TOKEN_EXPIRE_DAYS)
@@ -91,7 +91,7 @@ class AuthService:
 
         Presenting a token that was revoked longer than `REFRESH_REUSE_GRACE` ago ends every session of the account:
         either the user or someone with a stolen copy used it first, and there is no telling which."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         token_hash = hash_refresh_token(token)
         claimed = self.refresh_token_repo.claim(token_hash, now)
         if claimed is not None:
@@ -109,11 +109,11 @@ class AuthService:
         return RefreshResult(RefreshOutcome.REUSED)
 
     def revoke_refresh_token(self, token: str) -> bool:
-        return self.refresh_token_repo.revoke(hash_refresh_token(token), datetime.now(timezone.utc))
+        return self.refresh_token_repo.revoke(hash_refresh_token(token), datetime.now(UTC))
 
     def revoke_all_refresh_tokens(self, account_id: int) -> None:
         """Ends every session of the account (their access tokens still work until they expire)."""
-        self.refresh_token_repo.revoke_all(account_id, datetime.now(timezone.utc))
+        self.refresh_token_repo.revoke_all(account_id, datetime.now(UTC))
 
     def get_current_user_from_token(self, token: str) -> Account | None:
         try:
@@ -132,7 +132,9 @@ class AuthService:
         # Only the auth endpoints read it, so the browser doesn't send it with every other request.
         return f"{self.settings.API_V1_STR}/auth"
 
-    def set_token_cookies(self, response: "fastapi.Response", access_token: str, refresh_token: str | None = None) -> None:
+    def set_token_cookies(
+        self, response: "fastapi.Response", access_token: str, refresh_token: str | None = None
+    ) -> None:
         # The frontend and the API share one origin in prod (CloudFront) and one site locally (localhost), so lax works
         # in both; only prod is HTTPS.
         access_max_age = int(timedelta(minutes=self.settings.ACCESS_TOKEN_EXPIRE_MINUTES).total_seconds())

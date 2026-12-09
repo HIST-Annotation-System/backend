@@ -117,7 +117,8 @@ class SlideUploadService:
         (global ones included)."""
         slide = self._uploading_slide(slide_id, for_update=True)
         manages = user.role == Role.ADMIN or (
-            user.role == Role.ORG_ADMIN and slide.organization_id is not None
+            user.role == Role.ORG_ADMIN
+            and slide.organization_id is not None
             and slide.organization_id == user.organization_id
         )
         if not manages and slide.uploaded_by_id != user.id:

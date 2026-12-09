@@ -2,7 +2,6 @@ import uuid
 from typing import Annotated
 
 from fastapi import Depends, Query
-
 from sqlalchemy.orm import Session
 
 from app.dependencies.auth import OrgScopeDep
@@ -132,9 +131,7 @@ SlideIngestServiceDep = Annotated[SlideIngestService, Depends(get_slide_ingest_s
 CellTypeServiceDep = Annotated[CellTypeService, Depends(get_cell_type_service)]
 HotspotServiceDep = Annotated[HotspotService, Depends(get_hotspot_service)]
 HotspotAnnotationServiceDep = Annotated[HotspotAnnotationService, Depends(get_hotspot_annotation_service)]
-HotspotReannotationServiceDep = Annotated[
-    HotspotReannotationService, Depends(get_hotspot_reannotation_service)
-]
+HotspotReannotationServiceDep = Annotated[HotspotReannotationService, Depends(get_hotspot_reannotation_service)]
 TagServiceDep = Annotated[TagService, Depends(get_tag_service)]
 PriorityWeightServiceDep = Annotated[PriorityWeightService, Depends(get_priority_weight_service)]
 StatsServiceDep = Annotated[StatsService, Depends(get_stats_service)]

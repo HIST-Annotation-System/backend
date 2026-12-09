@@ -84,9 +84,7 @@ class StatsService:
         last_reannotated = self._stats.last_reannotated_by_account()
         annotations = {
             account_id: (total, recent, latest)
-            for account_id, total, recent, latest in self._stats.annotations_by_account(
-                now - RECENT_ANNOTATIONS_WINDOW
-            )
+            for account_id, total, recent, latest in self._stats.annotations_by_account(now - RECENT_ANNOTATIONS_WINDOW)
         }
         loads = []
         for account in self._stats.accounts():

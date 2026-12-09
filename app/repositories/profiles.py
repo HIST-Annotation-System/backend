@@ -12,9 +12,7 @@ class ProfileRepository:
     def get_categories_by_ids(self, category_ids: list[int]) -> list[Category]:
         if not category_ids:
             return []
-        return list(
-            self._session.execute(select(Category).where(Category.id.in_(category_ids))).scalars().all()
-        )
+        return list(self._session.execute(select(Category).where(Category.id.in_(category_ids))).scalars().all())
 
     def create(self, profile: AnnotatorProfile) -> AnnotatorProfile:
         self._session.add(profile)

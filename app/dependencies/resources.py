@@ -67,7 +67,9 @@ class AppResources:
         self.engine.dispose()
 
 
-def _build_segmentation_dispatcher(settings: Settings, session_factory: sessionmaker[Session]) -> SegmentationDispatcher:
+def _build_segmentation_dispatcher(
+    settings: Settings, session_factory: sessionmaker[Session]
+) -> SegmentationDispatcher:
     celery_app = build_celery_app(settings)
 
     def publish(hotspot_id: uuid.UUID, image_key: str, mpp: float | None, rescore: bool = False) -> None:
@@ -111,7 +113,9 @@ def build_resources(settings: Settings) -> AppResources:
         storage=storage,
         slide_handles=SlideHandleCache(),
         slide_download_locks=SlideDownloadLocks(),
-        ingest_pool=ThreadPoolExecutor(max_workers=INGEST_POOL_WORKERS, thread_name_prefix=INGEST_POOL_THREAD_NAME_PREFIX),
+        ingest_pool=ThreadPoolExecutor(
+            max_workers=INGEST_POOL_WORKERS, thread_name_prefix=INGEST_POOL_THREAD_NAME_PREFIX
+        ),
         hotspot_pool=ThreadPoolExecutor(
             max_workers=HOTSPOT_POOL_WORKERS, thread_name_prefix=HOTSPOT_POOL_THREAD_NAME_PREFIX
         ),

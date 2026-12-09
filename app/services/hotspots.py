@@ -38,7 +38,6 @@ from app.schemas.hotspots import (
     SortOrder,
 )
 from app.services.hotspot_features import compute_features
-from app.services.hotspot_reader import hotspot_status, read_hotspot
 from app.services.hotspot_images import (
     EXTENSIONS,
     MEDIA_TYPES,
@@ -48,6 +47,7 @@ from app.services.hotspot_images import (
     encode_captured,
     render_thumbnail,
 )
+from app.services.hotspot_reader import hotspot_status, read_hotspot
 from app.services.priority import cell_count, cell_density, estimated_priorities
 from app.services.reannotation_read import metric_value
 from app.services.slide_analysis import MEDIA_TYPE_JPEG
@@ -173,9 +173,7 @@ class HotspotService:
         self._priority_weights = priority_weights
 
     def list_folders(self) -> list[HotspotFolderRead]:
-        return [
-            self._folder_read(folder, count) for folder, count in self._hotspots.list_folders_with_counts()
-        ]
+        return [self._folder_read(folder, count) for folder, count in self._hotspots.list_folders_with_counts()]
 
     def create_folder(self, name: str, organization_id: int) -> HotspotFolderRead:
         self._require_free_name(name, organization_id)

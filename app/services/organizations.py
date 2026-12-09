@@ -19,8 +19,7 @@ class OrganizationService:
 
     def list_organizations(self) -> list[OrganizationRead]:
         return [
-            self._read(organization, count)
-            for organization, count in self._organizations.list_with_member_counts()
+            self._read(organization, count) for organization, count in self._organizations.list_with_member_counts()
         ]
 
     def create_organization(self, name: str) -> OrganizationRead:

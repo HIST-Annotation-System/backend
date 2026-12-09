@@ -10,8 +10,6 @@ from app.dependencies.resources import MAX_REQUESTS_IN_PROGRESS, build_resources
 from app.exceptions.errors import register_exception_handlers
 from app.middleware.concurrency_limit import ConcurrencyLimitMiddleware
 from app.middleware.request_logging import RequestLoggingMiddleware
-from app.services.hotspots import fail_interrupted_batches
-from app.services.slide_ingest import fail_interrupted_ingests
 from app.routers import (
     auth,
     categories,
@@ -26,8 +24,11 @@ from app.routers import (
     upload,
     users,
 )
+from app.services.hotspots import fail_interrupted_batches
+from app.services.slide_ingest import fail_interrupted_ingests
 
 configure_logging(settings.LOG_LEVEL)
+
 
 def create_app() -> FastAPI:
     @asynccontextmanager
@@ -64,9 +65,7 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
 
     app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth", tags=["Auth"])
-    app.include_router(
-        organizations.router, prefix=f"{settings.API_V1_STR}/organizations", tags=["Organizations"]
-    )
+    app.include_router(organizations.router, prefix=f"{settings.API_V1_STR}/organizations", tags=["Organizations"])
     app.include_router(users.router, prefix=f"{settings.API_V1_STR}/users", tags=["Users"])
     app.include_router(categories.router, prefix=f"{settings.API_V1_STR}/categories", tags=["Categories"])
     app.include_router(upload.router, prefix=f"{settings.API_V1_STR}/upload", tags=["Upload"])

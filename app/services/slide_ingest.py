@@ -98,9 +98,7 @@ class SlideIngestService:
     in a terminal state (ready or failed).
     """
 
-    def __init__(
-        self, session_factory: sessionmaker[Session], storage: ObjectStorage, files: SlideFileService
-    ) -> None:
+    def __init__(self, session_factory: sessionmaker[Session], storage: ObjectStorage, files: SlideFileService) -> None:
         self._session_factory = session_factory
         self._storage = storage
         self._files = files

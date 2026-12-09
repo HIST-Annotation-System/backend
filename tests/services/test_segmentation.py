@@ -54,7 +54,9 @@ class World:
             folder = HotspotFolder(name="F", organization_id=organization.id)
             session.add(folder)
             session.flush()
-            hotspot = Hotspot(id=uuid.uuid4(), folder_id=folder.id, name="H", image_width=100, image_height=100, mpp=0.25)
+            hotspot = Hotspot(
+                id=uuid.uuid4(), folder_id=folder.id, name="H", image_width=100, image_height=100, mpp=0.25
+            )
             session.add(hotspot)
             session.commit()
             self.hotspot_id = hotspot.id

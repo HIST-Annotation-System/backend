@@ -4,6 +4,7 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
+from conftest import Factory
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -20,7 +21,6 @@ from app.schemas.tags import HotspotTagsBulk, TagCreate, TagUpdate
 from app.services.cell_types import CellTypeService
 from app.services.organizations import ORGANIZATION_REQUIRED_CODE, OrganizationService
 from app.services.tags import TagService, custom_weight_cap
-from conftest import Factory
 
 
 class TestOrganizationService:

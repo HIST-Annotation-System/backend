@@ -190,9 +190,7 @@ class HotspotRepository:
             .values(segmentation_status=SegmentationStatus.SKIPPED)
         )
 
-    def list_hotspots(
-        self, folder_id: uuid.UUID | None = None, slide_id: uuid.UUID | None = None
-    ) -> Sequence[Hotspot]:
+    def list_hotspots(self, folder_id: uuid.UUID | None = None, slide_id: uuid.UUID | None = None) -> Sequence[Hotspot]:
         statement = self._scoped(select(Hotspot), Hotspot.folder_id).order_by(Hotspot.created_at.desc())
         if folder_id is not None:
             statement = statement.where(Hotspot.folder_id == folder_id)

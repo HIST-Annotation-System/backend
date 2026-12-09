@@ -33,14 +33,13 @@ class OrganizationRepository:
         return self._session.scalars(select(Organization.id)).all()
 
     def count_members(self, organization_id: int) -> int:
-        return self._session.scalar(
-            select(func.count(Account.id)).where(Account.organization_id == organization_id)
-        ) or 0
+        return (
+            self._session.scalar(select(func.count(Account.id)).where(Account.organization_id == organization_id)) or 0
+        )
 
     def is_in_use(self, organization_id: int) -> bool:
         return any(
-            self._session.scalar(select(model.id).where(model.organization_id == organization_id).limit(1))
-            is not None
+            self._session.scalar(select(model.id).where(model.organization_id == organization_id).limit(1)) is not None
             for model in (Account, Slide, HotspotFolder)
         )
 

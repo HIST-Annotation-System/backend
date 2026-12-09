@@ -15,27 +15,21 @@ RequireAdmin = Annotated[CurrentUserDep, Depends(RequireRole(Role.ADMIN))]
 
 @router.get("/", response_model=list[CategoryResponse])
 def get_categories(repo: CategoryGroupRepositoryDep, _user: CurrentUserDep) -> list[CategoryResponse]:
-    return repo.get_all_categories()
+    return [CategoryResponse.model_validate(c) for c in repo.get_all_categories()]
 
 
 @router.post("/", response_model=CategoryResponse)
 def create_category(
-    request: CategoryCreate,
-    _admin: RequireAdmin,
-    repo: CategoryGroupRepositoryDep,
-    session: SessionDep
+    request: CategoryCreate, _admin: RequireAdmin, repo: CategoryGroupRepositoryDep, session: SessionDep
 ) -> CategoryResponse:
     category = repo.create_category(request.name)
     session.commit()
-    return category
+    return CategoryResponse.model_validate(category)
 
 
 @router.delete("/{category_id}")
 def delete_category(
-    category_id: int,
-    _admin: RequireAdmin,
-    repo: CategoryGroupRepositoryDep,
-    session: SessionDep
+    category_id: int, _admin: RequireAdmin, repo: CategoryGroupRepositoryDep, session: SessionDep
 ) -> dict[str, str]:
     category = repo.get_category_by_id(category_id)
     if not category:

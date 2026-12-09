@@ -157,9 +157,13 @@ def test_changing_the_metric_or_threshold_judges_the_hotspot_again(world: World)
     assert len(outlier.changes["relabeled"]) == 4
 
     # The outlines were not touched, so on IoU the same annotators agree perfectly.
-    world.reannotation.update_settings(world.organization.id, AgreementSettings(metric=AgreementMetric.IOU, threshold=0.9))
+    world.reannotation.update_settings(
+        world.organization.id, AgreementSettings(metric=AgreementMetric.IOU, threshold=0.9)
+    )
     assert world.reannotated()
-    world.reannotation.update_settings(world.organization.id, AgreementSettings(metric=AgreementMetric.KAPPA, threshold=0.6))
+    world.reannotation.update_settings(
+        world.organization.id, AgreementSettings(metric=AgreementMetric.KAPPA, threshold=0.6)
+    )
     assert not world.reannotated()
 
 
@@ -173,7 +177,9 @@ def test_ac1_is_stored_and_worked_out_again_when_missing(world: World) -> None:
     # An agreement worked out before AC1 existed is worked out again once AC1 decides.
     assert world.hotspot.agreement is not None
     world.hotspot.agreement.ac1 = None
-    world.reannotation.update_settings(world.organization.id, AgreementSettings(metric=AgreementMetric.AC1, threshold=0.6))
+    world.reannotation.update_settings(
+        world.organization.id, AgreementSettings(metric=AgreementMetric.AC1, threshold=0.6)
+    )
     assert world.hotspot.agreement.ac1 == 1.0
     assert world.reannotated()
 

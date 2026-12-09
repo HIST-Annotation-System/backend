@@ -125,7 +125,9 @@ class SegmentationDispatcher:
         )
         if sent < DISPATCH_BATCH_SIZE:
 
-            def claim_rescores(hotspots: HotspotRepository) -> Sequence[tuple[uuid.UUID, HotspotImageType, float | None]]:
+            def claim_rescores(
+                hotspots: HotspotRepository,
+            ) -> Sequence[tuple[uuid.UUID, HotspotImageType, float | None]]:
                 room = min(DISPATCH_BATCH_SIZE - sent, RESCORES_IN_FLIGHT - hotspots.count_rescores_in_flight(cutoff))
                 return hotspots.claim_rescores(cutoff, room) if room > 0 else []
 
@@ -136,9 +138,7 @@ class SegmentationDispatcher:
             )
         return sent
 
-    def _dispatch(
-        self, claim: Claim, mark: Callable[[HotspotRepository, list[uuid.UUID]], None], rescore: bool
-    ) -> int:
+    def _dispatch(self, claim: Claim, mark: Callable[[HotspotRepository, list[uuid.UUID]], None], rescore: bool) -> int:
         with self._session_factory() as session:
             hotspots = HotspotRepository(session)
             # The claim locks the rows, so another stack skips them instead of sending them twice.

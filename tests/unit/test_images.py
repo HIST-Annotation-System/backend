@@ -225,4 +225,3 @@ class TestSlideIngestChecks:
         detected["vendor"] = None
         with pytest.raises(InvalidInputError, match="not a readable"):
             slide_ingest._require_matching_vendor(tmp_path / "a.tif")
-

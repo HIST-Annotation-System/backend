@@ -1,6 +1,7 @@
 """The account permission rules: who may create, edit and delete which accounts."""
 
 import pytest
+from conftest import Factory
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -12,7 +13,6 @@ from app.repositories.profiles import ProfileRepository
 from app.schemas.user import AccountCreate, ProfileSetup, ProfileUpdate
 from app.services.accounts import AccountService
 from app.services.auth import AuthService
-from conftest import Factory
 
 
 class World:
@@ -69,7 +69,9 @@ class TestCreateAccount:
 
     def test_username_must_be_free(self, world: World) -> None:
         with pytest.raises(ConflictError, match="already registered"):
-            world.service.create_account(world.admin, AccountCreate(username="anna", password="password1"), world.org.id)
+            world.service.create_account(
+                world.admin, AccountCreate(username="anna", password="password1"), world.org.id
+            )
 
 
 class TestSetupProfile:
@@ -78,7 +80,8 @@ class TestSetupProfile:
         world.session.add(category)
         account = world.factory.account(Role.ANNOTATOR, world.org, is_first_login=True)
         world.service.setup_profile(
-            account.id, ProfileSetup(new_password="new-password", first_name="Ada", last_name="L", category_ids=[category.id])
+            account.id,
+            ProfileSetup(new_password="new-password", first_name="Ada", last_name="L", category_ids=[category.id]),
         )
         assert not account.is_first_login
         assert world.auth.verify_password("new-password", account.hashed_password)

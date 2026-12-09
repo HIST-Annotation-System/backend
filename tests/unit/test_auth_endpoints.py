@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import bcrypt
 import pytest
+from conftest import Factory
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -19,7 +20,6 @@ from app.models.account import RefreshToken
 from app.routers import auth, users
 from app.services.auth import REFRESH_REUSE_GRACE
 from app.services.login_throttle import LoginThrottle
-from conftest import Factory
 
 PASSWORD = "correct horse battery"
 
@@ -30,9 +30,7 @@ def throttle() -> LoginThrottle:
 
 
 @pytest.fixture
-def client(
-    session_factory: sessionmaker[Session], settings: Settings, throttle: LoginThrottle
-) -> Iterator[TestClient]:
+def client(session_factory: sessionmaker[Session], settings: Settings, throttle: LoginThrottle) -> Iterator[TestClient]:
     app = FastAPI()
     register_exception_handlers(app)
     app.include_router(auth.router, prefix="/api/v1/auth")

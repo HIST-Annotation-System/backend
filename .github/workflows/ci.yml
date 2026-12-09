@@ -1,22 +1,90 @@
 name: CI
 
+# The fast gate: every pull request and every push to dev. deploy.yml runs it again before deploying from main.
 on:
   pull_request:
   push:
     branches: [dev]
-  # deploy.yml runs it first on pushes to main.
   workflow_call:
 
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request cancels the run for its older commit.
+  group: ci-${{ github.workflow_ref }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.9.26"
+          enable-cache: true
       - run: uv sync --frozen
-      # Settings are read at import time; the local-stack defaults are enough for unit tests (no service is contacted).
+      - run: uv run ruff check --output-format github .
+      - run: uv run ruff format --check .
+
+  typecheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.26"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run mypy app
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.26"
+          enable-cache: true
+      - run: uv sync --frozen
+      # Settings are read at import time; the local-stack defaults are enough (no service is contacted).
       - run: cp .env.example .env.local
       # Plain `pytest` would not put the project root on sys.path.
-      - run: uv run --with pytest python -m pytest tests -q
+      - run: uv run python -m pytest tests -q
+      # Two migrations with the same parent would fail the deploy; `heads` reads the scripts only, no database.
+      - name: Single Alembic head
+        run: |
+          heads=$(uv run alembic heads)
+          echo "$heads"
+          test "$(grep -c '(head)' <<<"$heads")" -eq 1
+
+  terraform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: changed
+        name: Did infra/ change?
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] \
+            || git diff --quiet "$BASE" HEAD -- infra; then
+            echo "run=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          fi
+      - if: steps.changed.outputs.run == 'true'
+        uses: hashicorp/setup-terraform@v3
+      - if: steps.changed.outputs.run == 'true'
+        working-directory: infra
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate

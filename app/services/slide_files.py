@@ -263,11 +263,7 @@ def _modified_at(path: Path) -> float:
 def list_folder_members(storage: ObjectStorage, prefix: str) -> dict[PurePosixPath, StorageObject]:
     """The files under a storage folder keyed by path relative to it, without folder markers and archive metadata."""
     members = {PurePosixPath(obj.key[len(prefix) :]): obj for obj in storage.iter_keys(prefix)}
-    return {
-        path: obj
-        for path, obj in members.items()
-        if not obj.key.endswith("/") and not is_ignored_member(path)
-    }
+    return {path: obj for path, obj in members.items() if not obj.key.endswith("/") and not is_ignored_member(path)}
 
 
 def find_slide_entry(directory: Path) -> Path:

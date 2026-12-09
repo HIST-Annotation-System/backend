@@ -35,7 +35,9 @@ def login(
 ) -> TokenResponse:
     retry_after = throttle.retry_after(request.username)
     if retry_after is not None:
-        raise TooManyRequestsError("Too many failed sign-in attempts, try again later", retry_after, TOO_MANY_LOGIN_ATTEMPTS)
+        raise TooManyRequestsError(
+            "Too many failed sign-in attempts, try again later", retry_after, TOO_MANY_LOGIN_ATTEMPTS
+        )
 
     account = auth_service.authenticate(request.username, request.password)
     if account is None:
@@ -57,7 +59,9 @@ def login(
 
 
 @router.post("/refresh", response_model=TokenResponse)
-def refresh_token(request: Request, response: Response, auth_service: AuthServiceDep, session: SessionDep) -> TokenResponse:
+def refresh_token(
+    request: Request, response: Response, auth_service: AuthServiceDep, session: SessionDep
+) -> TokenResponse:
     refresh_token_str = request.cookies.get(REFRESH_TOKEN_COOKIE)
     if not refresh_token_str:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh token")
@@ -87,7 +91,7 @@ def setup_profile(
     current_user: AuthenticatedUserDep,
     account_service: AccountServiceDep,
     auth_service: AuthServiceDep,
-    session: SessionDep
+    session: SessionDep,
 ) -> TokenResponse:
     if not current_user.is_first_login:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Profile already set up")

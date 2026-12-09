@@ -31,9 +31,7 @@ def main() -> None:
                 print(f"The '{settings.ADMIN_USERNAME}' account already exists.")
             if admin.profile is None:
                 # Without a profile row, editing the account's profile silently saves nothing.
-                session.add(
-                    AnnotatorProfile(account_id=admin.id, first_name="", last_name="", can_upload=True)
-                )
+                session.add(AnnotatorProfile(account_id=admin.id, first_name="", last_name="", can_upload=True))
                 print("Added the missing profile.")
             session.commit()
     finally:

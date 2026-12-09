@@ -12,7 +12,7 @@ class Clock:
 def test_locks_after_the_limit_and_unlocks_when_the_oldest_failure_leaves_the_window() -> None:
     clock = Clock()
     throttle = LoginThrottle(max_failures=3, window_seconds=60, clock=clock)
-    for step in range(3):
+    for _ in range(3):
         assert throttle.retry_after("ann") is None
         throttle.record_failure("ann")
         clock.now += 10

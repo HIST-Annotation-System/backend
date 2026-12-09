@@ -8,9 +8,7 @@ from app.schemas.cell_type import CellTypeCreate, CellTypeRead, CellTypeUpdate
 CELL_TYPE_NOT_FOUND = "Cell type {cell_type_id} does not exist."
 CELL_TYPE_NAME_CONFLICT = "A cell type named '{name}' already exists."
 CELL_TYPE_NAME_TAKEN_CODE = "cell_type_name_taken"
-CELL_TYPE_IN_USE = (
-    "Cell type {cell_type_id} is linked to existing annotations and cannot be deleted."
-)
+CELL_TYPE_IN_USE = "Cell type {cell_type_id} is linked to existing annotations and cannot be deleted."
 CELL_TYPE_RESERVED = f"The '{UNCLASSIFIED_CELL_TYPE_NAME}' cell type is used by the model and cannot be changed."
 
 
