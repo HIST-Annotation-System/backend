@@ -24,7 +24,10 @@ aws ecr get-login-password --region "$REGION" | docker login --username AWS --pa
 
 compose() { docker compose -f docker-compose.prod.yml -p wsi "$@"; }
 compose pull --quiet
-# Runs the migrations and the admin check first (depends_on), and fails here if either does.
+# Migrate on its own first: `up` recreates (stops) the running API before it waits for `migrate`, so a failing
+# migration there would leave no API at all. Failing here, the old version keeps serving.
+compose run --rm migrate
+# Runs the admin check first (depends_on; migrate again, now a no-op), and fails here if it fails.
 compose up -d --remove-orphans
 
 for ((waited = 0; waited < HEALTH_TIMEOUT_SECONDS; waited += 5)); do

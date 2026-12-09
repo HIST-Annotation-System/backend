@@ -85,14 +85,22 @@ uv run uvicorn app.main:app --reload --no-access-log
 ### Tests and checks
 
 ```bash
-uv run --with pytest python -m pytest tests   # plain `pytest` would not put the project root on sys.path
-uv run mypy app                               # strict type checking; not yet enforced by CI
-uv run alembic check                          # fails if the models and the migrations have drifted (needs postgres)
+uv run python -m pytest tests   # plain `pytest` would not put the project root on sys.path
+uv run mypy app                 # strict type checking
+uv run ruff check .             # lint (`--fix` repairs most findings)
+uv run ruff format .            # formatting; CI runs `--check`
+uv run alembic check            # fails if the models and the migrations have drifted (needs postgres)
 ```
 
 The tests need no running service and read the settings from `.env.local` (CI copies `.env.example`). They are in
 `tests/unit` (pure functions), `tests/services`, `tests/api` (routers through FastAPI's test client) and `tests/tasks`.
 End-to-end tests of the whole app live in the frontend repository (`e2e/`).
+
+CI (`.github/workflows/ci.yml`) runs ruff, mypy, the tests, a single-Alembic-head check and, when `infra/` changed,
+`terraform validate` on every pull request and every push to `dev`. Pull requests into `main` also run `release.yml`:
+the migrations and `alembic check` on Postgres 17, the ARM image built, migrated and started against it, a Trivy scan
+of the image (fixable criticals fail; accepted ones go in `.trivyignore`) and the frontend's E2E suite against this
+branch. Migrations in `alembic/versions` are left as Alembic generated them: ruff skips them.
 
 `benchmarks/` measures the CPU-bound services in-process (`uv run python -m benchmarks.run_benchmarks --quick`); the
 last results are in `benchmarks/BENCHMARK_RESULTS.md`.
@@ -304,16 +312,27 @@ and SQS, behind CloudFront, which also serves the frontend; the ml-worker runs o
 to `main` migrates the production database.**
 
 The workflow reads `AWS_ROLE_ARN`, `ECR_REPOSITORY` and `INSTANCE_ID` from the repository's variables and gets
-temporary AWS credentials through GitHub OIDC; no secret is stored in GitHub. To roll back, run
-`/opt/wsi/deploy.sh <older image>` on the host; ECR keeps the last 10 images. The infrastructure, its operation and its
+temporary AWS credentials through GitHub OIDC; no secret is stored in GitHub. The image carries its commit
+(`GIT_SHA`, shown by `/health`), and the deploy ends by checking that `APP_URL/api/v1/health` (through CloudFront)
+answers with it.
+
+To roll back, open the last good **Deploy** run in the Actions tab and **Re-run all jobs**: it rebuilds that commit's
+image (from cache) and deploys it (GitHub keeps runs re-runnable for about 30 days; past that, run
+`/opt/wsi/deploy.sh <older image>` on the host, ECR keeps the last 10 images). Migrations do not roll back: an image
+older than the database's newest migration fails at `migrate`. `deploy.sh` migrates before it touches the running
+containers, so a failed migration (on a rollback or a normal deploy) leaves the current version serving. So keep
+migrations expand/contract (add a column in one release, stop using it, drop it in a later one), and fix forward when
+a release with a migration goes wrong. The infrastructure, its operation and its
 cost are described in [`infra/README.md`](infra/README.md).
 
 ## Contributing
 
 - `main` is production: every push to it deploys. `dev` is the integration branch.
 - Branch off `dev` (`feat/<topic>`, `bugfix/<topic>`) and open a pull request into `dev`. CI
-  (`.github/workflows/ci.yml`) runs the tests on every pull request and every push to `dev`.
-- Release by opening a pull request from `dev` into `main`; check what migrations it brings first.
+  (`.github/workflows/ci.yml`) runs on every pull request and every push to `dev`.
+- Release by opening a pull request from `dev` (or `hotfix/<topic>`) into `main`; it needs one approval and green
+  checks. Check what migrations it brings first.
+- Dependabot opens weekly update pull requests into `dev`.
 - Commit messages: `<type>: <summary>`, with `feat`, `bugfix`, `perf`, `test`, `style`, `docs` or `infra`.
 - A change to the segmentation contract needs a matching change in the ml-worker (see its README).
 - Never commit secrets: `.env.local` and `infra/terraform.tfvars` are gitignored.
