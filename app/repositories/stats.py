@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, Row, and_, case, distinct, func, null, or_, select, true
 from sqlalchemy.orm import Session
 
-from app.models.account import Account
+from app.models.account import Account, Role
 from app.models.cell_type import CellType
 from app.models.hotspot import AnnotationKind, AnnotationSource, Hotspot, HotspotAnnotation, HotspotFolder
 from app.models.profile import AnnotatorProfile
@@ -39,7 +39,7 @@ class StatsRepository:
     def _folder_in_scope(self) -> ColumnElement[bool]:
         return true() if self.organization_id is None else HotspotFolder.organization_id == self.organization_id
 
-    def hotspot_status_by_folder(self) -> Sequence[Row[tuple[uuid.UUID, str, str | None, int]]]:
+    def hotspot_status_by_folder(self) -> Sequence[Row[uuid.UUID, str, str | None, int]]:
         """(folder id, folder name, HotspotStatus value, hotspot count); an empty folder has one row with status
         None and count 0."""
         verdicts = (
@@ -93,7 +93,7 @@ class StatsRepository:
             statement = statement.where(HotspotAnnotation.created_by_id.is_(None))
         return self._session.scalar(statement) or 0
 
-    def reannotation_times(self) -> Sequence[Row[tuple[datetime, datetime | None]]]:
+    def reannotation_times(self) -> Sequence[Row[datetime, datetime | None]]:
         """(created_at, reannotated_at) of every hotspot marked reannotated."""
         return self._session.execute(
             select(Hotspot.created_at, Hotspot.reannotated_at).where(
@@ -101,14 +101,14 @@ class StatsRepository:
             )
         ).all()
 
-    def slides_by_status(self) -> Sequence[Row[tuple[SlideStatus, int, int | None]]]:
+    def slides_by_status(self) -> Sequence[Row[SlideStatus, int, int | None]]:
         """(status, slide count, summed file size)."""
         statement = select(Slide.status, func.count(Slide.id), func.sum(Slide.file_size_bytes)).group_by(Slide.status)
         if self.organization_id is not None:
             statement = statement.where(Slide.organization_id == self.organization_id)
         return self._session.execute(statement).all()
 
-    def accounts(self) -> Sequence[Row[Any]]:
+    def accounts(self) -> Sequence[Row[int, str, Role, bool, str, str]]:
         """(id, username, role, is_first_login, first_name, last_name) of every account (of the organization's
         members when scoped); the names are None for an account without a profile."""
         statement = (
@@ -158,7 +158,7 @@ class StatsRepository:
             .group_by(HotspotTag.added_by_id)
         )
 
-    def annotations_by_account(self, recent_since: datetime) -> Sequence[Row[tuple[int | None, int, int, datetime]]]:
+    def annotations_by_account(self, recent_since: datetime) -> Sequence[Row[int | None, int, int, datetime]]:
         """(account id, cell annotations, cell annotations since `recent_since`, latest cell annotation time)."""
         return self._session.execute(
             select(
@@ -181,9 +181,10 @@ class StatsRepository:
             .where(Hotspot.reannotated_by_id.is_not(None), self.in_scope(Hotspot.id))
             .group_by(Hotspot.reannotated_by_id)
         ).all()
-        return {account_id: latest for account_id, latest in rows}
+        # The query leaves out nulls; the checks only tell the type checker.
+        return {account_id: latest for account_id, latest in rows if account_id is not None and latest is not None}
 
-    def cell_type_usage(self) -> Sequence[Row[tuple[int, str, int]]]:
+    def cell_type_usage(self) -> Sequence[Row[int, str, int]]:
         """(id, name, annotation count by people) of every cell type, most used first."""
         count = func.count(HotspotAnnotation.id)
         return self._session.execute(
@@ -200,7 +201,7 @@ class StatsRepository:
             .order_by(count.desc(), CellType.name)
         ).all()
 
-    def tag_usage(self) -> Sequence[Row[tuple[int, str, TagDimension | None, int]]]:
+    def tag_usage(self) -> Sequence[Row[int, str, TagDimension | None, int]]:
         """(id, name, dimension, tagged hotspot count) of every tag (the global ones and the organization's when
         scoped)."""
         statement = (

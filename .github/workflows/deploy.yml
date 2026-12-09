@@ -25,24 +25,27 @@ jobs:
     needs: test
     # Native ARM runner (free for public repositories): the EC2 host is a t4g (Graviton).
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
       - id: ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: true
           tags: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
+          # Reported by /health, so the smoke test below can tell the new version from the old one.
+          build-args: GIT_SHA=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -75,3 +78,17 @@ jobs:
             --query '[StandardOutputContent, StandardErrorContent]' --output text
           echo "Status: $status"
           test "$status" = Success
+
+      # What users reach: CloudFront, the host's security group and the API, answering with this commit.
+      - name: Smoke test through CloudFront
+        env:
+          URL: ${{ vars.APP_URL }}/api/v1/health
+        run: |
+          for _ in $(seq 24); do
+            version=$(curl -fsS --max-time 10 "$URL" | jq -r .version || true)
+            if [ "$version" = "$GITHUB_SHA" ]; then echo "$URL serves $version"; exit 0; fi
+            echo "Waiting: $URL serves ${version:-nothing}"
+            sleep 5
+          done
+          echo "::error::$URL did not serve $GITHUB_SHA within 2 minutes"
+          exit 1

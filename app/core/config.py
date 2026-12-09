@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     # The administrator account created by scripts/create_admin.py on first start.
     ADMIN_USERNAME: str
     ADMIN_PASSWORD: str
+    # The commit the image was built from (deploy.yml); the deploy's smoke test checks it is the one serving.
+    GIT_SHA: str = "unknown"
 
     model_config = SettingsConfigDict(env_file=".env.local", env_file_encoding="utf-8", extra="ignore")
 

@@ -79,9 +79,11 @@ def create_app() -> FastAPI:
     )
     app.include_router(stats.router, prefix=f"{settings.API_V1_STR}/stats", tags=["Stats"])
 
+    # /health for the host's own checks; the API path is the one CloudFront forwards, for the deploy's smoke test.
     @app.get("/health", tags=["Health"])
+    @app.get(f"{settings.API_V1_STR}/health", tags=["Health"])
     def health_check() -> dict[str, str]:
-        return {"status": "ok", "environment": settings.ENVIRONMENT}
+        return {"status": "ok", "environment": settings.ENVIRONMENT, "version": settings.GIT_SHA}
 
     return app
 
