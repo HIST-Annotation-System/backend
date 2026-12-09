@@ -1,0 +1,133 @@
+name: Release
+
+# The release gate: pull requests into main, which deploys on merge. ci.yml runs on them too; this adds the checks
+# that need a database, the image and the frontend. Nothing here has AWS access.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-branch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      # Rulesets cannot restrict where a pull request into main comes from. A hotfix must be merged back into dev.
+      - env:
+          HEAD: ${{ github.head_ref }}
+        run: |
+          case "$HEAD" in
+            dev | hotfix/*) echo "Releasing from $HEAD" ;;
+            *) echo "::error::Pull requests into main come from dev or hotfix/*, not $HEAD"; exit 1 ;;
+          esac
+
+  migrations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      # The same major version as the RDS instance (infra/main.tf).
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ci -d ci" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      POSTGRES_SERVER: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ci
+      POSTGRES_PASSWORD: ci
+      POSTGRES_DB: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.26"
+          enable-cache: true
+      - run: uv sync --frozen
+      # The remaining settings (bucket, JWT, admin) are required at import time but not used here.
+      - run: cp .env.example .env.local
+      # Every migration from an empty database, as a fresh deploy would run them.
+      - run: uv run alembic upgrade head
+      # Fails when the models and the migrated schema differ, e.g. a model column without its migration.
+      - run: uv run alembic check
+
+  image:
+    # The production host is a t4g (Graviton): build and run the image for ARM, as deploy.yml does.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ci -d ci" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # Same cache as deploy.yml, so the build after the merge is mostly a cache hit.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: wsi-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Migrate and start the image
+        run: |
+          cat >ci.env <<'EOF'
+          POSTGRES_SERVER=localhost
+          POSTGRES_PORT=5432
+          POSTGRES_USER=ci
+          POSTGRES_PASSWORD=ci
+          POSTGRES_DB=ci
+          BUCKET_ENDPOINT=http://localhost:9090
+          BUCKET_ACCESS_KEY=ci
+          BUCKET_SECRET_KEY=ci
+          BUCKET_NAME=ci
+          BUCKET_REGION=us-east-1
+          JWT_SECRET=ci
+          JWT_ALGORITHM=HS256
+          ADMIN_USERNAME=ci-admin
+          ADMIN_PASSWORD=ci-admin-password
+          EOF
+          run() { docker run --rm --network host --env-file ci.env wsi-backend:ci "$@"; }
+          # What docker-compose.prod.yml runs before the API: the image must carry the migrations and reach a database.
+          run alembic upgrade head
+          run python -m scripts.create_admin
+          docker run -d --name api --network host --env-file ci.env wsi-backend:ci
+          for _ in $(seq 45); do
+            if curl -fsS http://localhost:8000/health; then exit 0; fi
+            sleep 2
+          done
+          echo "::error::The API did not become healthy within 90 s"
+          docker logs api
+          exit 1
+
+      # OS and Python packages in the image. Only fixable criticals block; accepted ones go in .trivyignore with a reason.
+      - name: Scan the image
+        run: |
+          touch .trivyignore
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/.trivyignore:/.trivyignore:ro" \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --timeout 15m --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 \
+            --ignorefile /.trivyignore wsi-backend:ci
+
+  # The browser suite lives in the frontend repository: this release with the frontend about to be released (dev).
+  e2e:
+    uses: HIST-Annotation-System/frontend/.github/workflows/e2e.yml@dev
+    with:
+      backend_ref: ${{ github.event.pull_request.head.sha }}
+      frontend_ref: dev
