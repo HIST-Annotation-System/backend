@@ -31,7 +31,6 @@ from app.models.priority_weight import PriorityComponent
 from app.services.agreement import Cell, compute
 from app.services.hotspot_features import compute_features
 from app.services.priority import estimated_priorities
-from app.services.slides import DZI_OVERLAP, DZI_TILE_SIZE
 from app.services.slide_analysis import (
     detect_tissue_bbox,
     encode_jpeg,
@@ -40,6 +39,7 @@ from app.services.slide_analysis import (
     read_region_image,
     render_thumbnail,
 )
+from app.services.slides import DZI_OVERLAP, DZI_TILE_SIZE
 
 HERE = Path(__file__).parent
 DEFAULT_SLIDE_GLOB = "../.slide-cache/*/*.mrxs"
@@ -88,7 +88,13 @@ def tissue_like_jpeg(size: int, seed: int = 0) -> bytes:
 def bench_features(repeat: int, real_thumbnail: bytes | None) -> None:
     for size in (128, 256, 512):
         data = tissue_like_jpeg(size)
-        bench("features", f"compute_features synthetic {size}x{size}", lambda d=data: compute_features(d), repeat, size=size)
+        bench(
+            "features",
+            f"compute_features synthetic {size}x{size}",
+            lambda d=data: compute_features(d),
+            repeat,
+            size=size,
+        )
     if real_thumbnail is not None:
         bench("features", "compute_features real slide thumbnail 512", lambda: compute_features(real_thumbnail), repeat)
 
@@ -123,7 +129,13 @@ def bench_priority(repeat: int) -> None:
     for count in (100, 1_000, 10_000, 50_000):
         hotspots = fake_hotspots(count)
         runs = repeat if count <= 10_000 else max(3, repeat // 4)
-        bench("priority", f"estimated_priorities n={count}", lambda h=hotspots: estimated_priorities(h, weights), runs, hotspots=count)
+        bench(
+            "priority",
+            f"estimated_priorities n={count}",
+            lambda h=hotspots: estimated_priorities(h, weights),
+            runs,
+            hotspots=count,
+        )
 
 
 # --- inter-annotator agreement --------------------------------------------------------------------------
@@ -131,7 +143,12 @@ def bench_priority(repeat: int) -> None:
 
 def model_cells(count: int) -> list[Cell]:
     side = max(1, int(count**0.5))
-    return [Cell(uuid.uuid4(), 1 + i % 3, box((i % side) * 20, (i // side) * 20, (i % side) * 20 + 12, (i // side) * 20 + 12)) for i in range(count)]
+    return [
+        Cell(
+            uuid.uuid4(), 1 + i % 3, box((i % side) * 20, (i // side) * 20, (i % side) * 20 + 12, (i // side) * 20 + 12)
+        )
+        for i in range(count)
+    ]
 
 
 def annotator_layers(model: list[Cell], annotators: int, loose_share: float, seed: int = 0) -> dict[int, list[Cell]]:
@@ -145,7 +162,12 @@ def annotator_layers(model: list[Cell], annotators: int, loose_share: float, see
             if rng.random() < 0.05:
                 continue  # removed
             jitter = rng.uniform(-1, 1)
-            polygon = box(origin.polygon.bounds[0] + jitter, origin.polygon.bounds[1], origin.polygon.bounds[2] + jitter, origin.polygon.bounds[3])
+            polygon = box(
+                origin.polygon.bounds[0] + jitter,
+                origin.polygon.bounds[1],
+                origin.polygon.bounds[2] + jitter,
+                origin.polygon.bounds[3],
+            )
             class_id = origin.class_id if rng.random() > 0.1 else 1 + (origin.class_id % 3)
             if rng.random() < loose_share:
                 cells.append(Cell(uuid.uuid4(), class_id, polygon))
@@ -159,15 +181,35 @@ def bench_agreement(repeat: int, quick: bool) -> None:
     for count in (50, 200, 1_000) if quick else (50, 200, 1_000, 2_000):
         model = model_cells(count)
         layers = annotator_layers(model, 3, loose_share=0.0)
-        bench("agreement", f"compute copied cells, 3 annotators, n={count}", lambda m=model, l=layers: compute(m, l), max(3, repeat // 4), cells=count, loose=0.0)
+        bench(
+            "agreement",
+            f"compute copied cells, 3 annotators, n={count}",
+            lambda m=model, ls=layers: compute(m, ls),
+            max(3, repeat // 4),
+            cells=count,
+            loose=0.0,
+        )
     for count in (50, 100, 200) if quick else (50, 100, 200, 400):
         model = model_cells(count)
         layers = annotator_layers(model, 3, loose_share=1.0)
-        bench("agreement", f"compute redrawn cells, 3 annotators, n={count}", lambda m=model, l=layers: compute(m, l), 3, cells=count, loose=1.0)
+        bench(
+            "agreement",
+            f"compute redrawn cells, 3 annotators, n={count}",
+            lambda m=model, ls=layers: compute(m, ls),
+            3,
+            cells=count,
+            loose=1.0,
+        )
     model = model_cells(200)
     for annotators in (2, 5, 10):
         layers = annotator_layers(model, annotators, loose_share=0.1)
-        bench("agreement", f"compute n=200, 10% redrawn, {annotators} annotators", lambda l=layers: compute(model, l), 5, annotators=annotators)
+        bench(
+            "agreement",
+            f"compute n=200, 10% redrawn, {annotators} annotators",
+            lambda ls=layers: compute(model, ls),
+            5,
+            annotators=annotators,
+        )
 
 
 # --- whole-slide image ----------------------------------------------------------------------------------
@@ -178,18 +220,31 @@ def bench_slide(path: Path, repeat: int) -> bytes:
     slide = open_slide_file(path)
     width, height = slide.dimensions
     print(f"    slide {path.name}: {width}x{height}, {slide.level_count} levels")
-    RESULTS.append({"group": "slide", "name": "info", "dimensions": [width, height], "levels": slide.level_count, "file": path.name})
+    RESULTS.append(
+        {
+            "group": "slide",
+            "name": "info",
+            "dimensions": [width, height],
+            "levels": slide.level_count,
+            "file": path.name,
+        }
+    )
 
     bench("slide", "detect_tissue_bbox (2048 thumbnail)", lambda: detect_tissue_bbox(slide), max(3, repeat // 4))
     bbox = detect_tissue_bbox(slide)
-    bench("slide", "render_thumbnail (512, tissue-centered)", lambda: render_thumbnail(slide, bbox), max(3, repeat // 4))
+    bench(
+        "slide", "render_thumbnail (512, tissue-centered)", lambda: render_thumbnail(slide, bbox), max(3, repeat // 4)
+    )
     thumbnail = render_thumbnail(slide, bbox)
 
     cx = (bbox["x"] + bbox["width"] // 2) if bbox else width // 2
     cy = (bbox["y"] + bbox["height"] // 2) if bbox else height // 2
     rng = random.Random(0)
     for region, max_size in ((256, 256), (1024, 512), (4096, 512), (16384, 1024)):
-        points = [(cx + rng.randint(-region * 2, region * 2), cy + rng.randint(-region * 2, region * 2)) for _ in range(repeat + 1)]
+        points = [
+            (cx + rng.randint(-region * 2, region * 2), cy + rng.randint(-region * 2, region * 2))
+            for _ in range(repeat + 1)
+        ]
         it = iter(points)
         bench(
             "slide",
@@ -209,7 +264,12 @@ def bench_slide(path: Path, repeat: int) -> bytes:
         )
     # The viewer's hot path (SlideService.get_tile): one DeepZoom tile, encoded as JPEG.
     deepzoom = DeepZoomGenerator(slide, tile_size=DZI_TILE_SIZE, overlap=DZI_OVERLAP, limit_bounds=True)
-    bench("tiles", "DeepZoomGenerator construction", lambda: DeepZoomGenerator(slide, tile_size=DZI_TILE_SIZE, overlap=DZI_OVERLAP, limit_bounds=True), repeat)
+    bench(
+        "tiles",
+        "DeepZoomGenerator construction",
+        lambda: DeepZoomGenerator(slide, tile_size=DZI_TILE_SIZE, overlap=DZI_OVERLAP, limit_bounds=True),
+        repeat,
+    )
     top = deepzoom.level_count - 1
     for level in (top, top - 2, top - 4, top - 6):
         cols, rows = deepzoom.level_tiles[level]
@@ -217,7 +277,11 @@ def bench_slide(path: Path, repeat: int) -> bytes:
         scale = deepzoom.level_dimensions[level][0] / width
         col0 = min(cols - 1, int(cx * scale) // DZI_TILE_SIZE)
         row0 = min(rows - 1, int(cy * scale) // DZI_TILE_SIZE)
-        addresses = [(min(cols - 1, max(0, col0 + dc)), min(rows - 1, max(0, row0 + dr))) for dr in range(-3, 3) for dc in range(-3, 3)]
+        addresses = [
+            (min(cols - 1, max(0, col0 + dc)), min(rows - 1, max(0, row0 + dr)))
+            for dr in range(-3, 3)
+            for dc in range(-3, 3)
+        ]
         it = iter(addresses * 2)
         bench(
             "tiles",
@@ -235,7 +299,9 @@ def bench_slide(path: Path, repeat: int) -> bytes:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--slide", type=Path, help="An OpenSlide-readable slide (defaults to the first in .slide-cache)")
+    parser.add_argument(
+        "--slide", type=Path, help="An OpenSlide-readable slide (defaults to the first in .slide-cache)"
+    )
     parser.add_argument("--quick", action="store_true", help="Fewer repetitions and smaller agreement sizes")
     args = parser.parse_args()
     repeat = 10 if args.quick else 30
@@ -252,7 +318,11 @@ def main() -> None:
     bench_agreement(repeat, args.quick)
 
     output = {
-        "machine": {"python": platform.python_version(), "platform": platform.platform(), "processor": platform.processor()},
+        "machine": {
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "processor": platform.processor(),
+        },
         "total_s": time.perf_counter() - started,
         "results": RESULTS,
     }

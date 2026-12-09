@@ -153,9 +153,7 @@ def _largest(polygons: list[Polygon]) -> Polygon:
 def cells_inside_excluded(annotations: Iterable[HotspotAnnotation]) -> set[uuid.UUID]:
     """Ids of the cells lying wholly inside one of the given excluded areas."""
     items = list(annotations)
-    areas = [
-        Polygon(item.geometry["coordinates"][0]) for item in items if item.kind == AnnotationKind.EXCLUDED
-    ]
+    areas = [Polygon(item.geometry["coordinates"][0]) for item in items if item.kind == AnnotationKind.EXCLUDED]
     areas = [area for area in areas if area.is_valid]
     if not areas:
         return set()
@@ -191,7 +189,11 @@ def build_feature_collection(
         name = ct.name if ct else "Unclassified"
         # Deterministic RGB from cell_type_id
         color = (
-            ((annotation.cell_type_id * 67) % 256, (annotation.cell_type_id * 131) % 256, (annotation.cell_type_id * 197) % 256)
+            (
+                (annotation.cell_type_id * 67) % 256,
+                (annotation.cell_type_id * 131) % 256,
+                (annotation.cell_type_id * 197) % 256,
+            )
             if annotation.cell_type_id is not None
             else (128, 128, 128)
         )

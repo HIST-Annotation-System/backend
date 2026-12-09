@@ -20,9 +20,9 @@ from app.schemas.hotspots import (
     BoxFeatures,
     BoxFeaturesRequest,
     ConfidenceRescoreRead,
-    HotspotFolderCreate,
     HotspotBatchCreate,
     HotspotBatchRead,
+    HotspotFolderCreate,
     HotspotFolderRead,
     HotspotFolderWrite,
     HotspotRead,
@@ -80,9 +80,7 @@ def rescore_folder_confidence(
     return ConfidenceRescoreRead(queued=service.request_confidence_rescore(folder_id))
 
 
-@router.post(
-    "/hotspot-folders/{folder_id}/images", response_model=HotspotRead, status_code=status.HTTP_201_CREATED
-)
+@router.post("/hotspot-folders/{folder_id}/images", response_model=HotspotRead, status_code=status.HTTP_201_CREATED)
 def upload_hotspot_image(
     folder_id: uuid.UUID, file: UploadFile, service: HotspotServiceDep, _uploader: UploaderDep
 ) -> HotspotRead:
@@ -165,9 +163,7 @@ def add_hotspot_tag(hotspot_id: uuid.UUID, tag_id: int, service: TagServiceDep, 
 
 
 @router.delete("/hotspots/{hotspot_id}/tags/{tag_id}", response_model=HotspotRead)
-def remove_hotspot_tag(
-    hotspot_id: uuid.UUID, tag_id: int, service: TagServiceDep, user: CurrentUserDep
-) -> HotspotRead:
+def remove_hotspot_tag(hotspot_id: uuid.UUID, tag_id: int, service: TagServiceDep, user: CurrentUserDep) -> HotspotRead:
     (hotspot,) = service.tag_hotspots([hotspot_id], [], [tag_id], user)
     return read_hotspot(hotspot, user)
 
@@ -200,9 +196,7 @@ def export_hotspot_annotations(hotspot_id: uuid.UUID, service: HotspotAnnotation
     )
 
 
-@router.post(
-    "/hotspots/{hotspot_id}/annotations", response_model=AnnotationRead, status_code=status.HTTP_201_CREATED
-)
+@router.post("/hotspots/{hotspot_id}/annotations", response_model=AnnotationRead, status_code=status.HTTP_201_CREATED)
 def create_hotspot_annotation(
     hotspot_id: uuid.UUID, data: AnnotationCreate, service: HotspotAnnotationServiceDep, user: CurrentUserDep
 ) -> AnnotationRead:

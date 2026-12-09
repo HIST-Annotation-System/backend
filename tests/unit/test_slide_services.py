@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from conftest import Factory, MemoryStorage
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError, SlidePreparingError
@@ -14,7 +15,6 @@ from app.schemas.slides import slide_version
 from app.services.segmentation import SEGMENTATION_RESEND_AFTER, SegmentationDispatcher
 from app.services.slide_upload import SlideUploadService
 from app.services.slides import OpenedSlide, SlideHandleCache, SlideService
-from conftest import Factory, MemoryStorage
 
 
 def opened() -> OpenedSlide:
@@ -171,7 +171,10 @@ class TestRenameAndDelete:
     def test_other_organizations_slides_are_invisible(self, sw: SlideWorld, factory: Factory) -> None:
         slide = sw.slide()
         other = SlideService(
-            SlideRepository(sw.session, factory.organization().id), sw.storage, sw.files, sw.handles  # type: ignore[arg-type]
+            SlideRepository(sw.session, factory.organization().id),
+            sw.storage,
+            sw.files,
+            sw.handles,  # type: ignore[arg-type]
         )
         assert other.list_slides() == []
         with pytest.raises(NotFoundError):
@@ -338,7 +341,9 @@ class TestImportFromStorage:
         with pytest.raises(InvalidInputError, match="managed by the application"):
             sw.uploads.import_from_storage("slides/x/a.svs", organization_id=sw.org.id)
 
-    @pytest.mark.parametrize(("existing", "key"), [("imports/mrxs/", "imports/mrxs/s.mrxs"), ("imports/a/b.dcm", "imports/a/")])
+    @pytest.mark.parametrize(
+        ("existing", "key"), [("imports/mrxs/", "imports/mrxs/s.mrxs"), ("imports/a/b.dcm", "imports/a/")]
+    )
     def test_overlapping_imports_are_refused(self, sw: SlideWorld, existing: str, key: str) -> None:
         sw.slide(storage_key=existing)
         with pytest.raises(ConflictError, match="overlaps"):
@@ -358,9 +363,7 @@ class TestSegmentationDispatcher:
 
     def pending(self, factory: Factory, session: Session, count: int) -> list[Hotspot]:
         folder = factory.folder(factory.organization())
-        hotspots = [
-            factory.hotspot(folder, image_type=HotspotImageType.JPEG, mpp=0.5) for _ in range(count)
-        ]
+        hotspots = [factory.hotspot(folder, image_type=HotspotImageType.JPEG, mpp=0.5) for _ in range(count)]
         session.commit()
         return hotspots
 

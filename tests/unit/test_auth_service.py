@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from conftest import Factory, make_settings
 from fastapi import Response
 from jose import jwt
 from sqlalchemy import select
@@ -8,10 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.models import Role
-from app.repositories.accounts import AccountRepository, RefreshTokenRepository
 from app.models.account import RefreshToken
+from app.repositories.accounts import AccountRepository, RefreshTokenRepository
 from app.services.auth import REFRESH_REUSE_GRACE, AuthService, RefreshOutcome, hash_refresh_token
-from conftest import Factory, make_settings
 
 
 @pytest.fixture
@@ -159,9 +159,7 @@ class TestAuthenticate:
         assert auth.authenticate(account.username, "pw") is account
         assert auth.authenticate(account.username, "nope") is None
 
-    def test_unknown_username_still_checks_a_password(
-        self, auth: AuthService, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_unknown_username_still_checks_a_password(self, auth: AuthService, monkeypatch: pytest.MonkeyPatch) -> None:
         checked: list[str] = []
         real = auth.verify_password
 

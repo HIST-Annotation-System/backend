@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # The endpoint the *browser* reaches the bucket at, if not BUCKET_ENDPOINT: presigned URLs are signed for it. Only
     # differs locally, where the API container reaches the S3 emulator by its service name.
     BUCKET_PUBLIC_ENDPOINT: str | None = None
-    
+
     POSTGRES_SERVER: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_USER: str

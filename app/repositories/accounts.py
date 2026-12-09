@@ -13,22 +13,30 @@ class AccountRepository:
         self._session = session
 
     def get_by_username(self, username: str) -> Account | None:
-        return self._session.execute(
-            select(Account)
-            .options(
-                joinedload(Account.profile).joinedload(AnnotatorProfile.categories),
+        return (
+            self._session.execute(
+                select(Account)
+                .options(
+                    joinedload(Account.profile).joinedload(AnnotatorProfile.categories),
+                )
+                .where(Account.username == username)
             )
-            .where(Account.username == username)
-        ).unique().scalar_one_or_none()
+            .unique()
+            .scalar_one_or_none()
+        )
 
     def get_by_id(self, account_id: int) -> Account | None:
-        return self._session.execute(
-            select(Account)
-            .options(
-                joinedload(Account.profile).joinedload(AnnotatorProfile.categories),
+        return (
+            self._session.execute(
+                select(Account)
+                .options(
+                    joinedload(Account.profile).joinedload(AnnotatorProfile.categories),
+                )
+                .where(Account.id == account_id)
             )
-            .where(Account.id == account_id)
-        ).unique().scalar_one_or_none()
+            .unique()
+            .scalar_one_or_none()
+        )
 
     def get_all(self, organization_id: int | None = None) -> list[Account]:
         statement = (
@@ -72,9 +80,7 @@ class RefreshTokenRepository:
     def get_by_hash(self, token_hash: str) -> RefreshToken | None:
         # populate_existing: the conditional UPDATEs below bypass the session, which may hold the row from before them.
         return self._session.execute(
-            select(RefreshToken)
-            .where(RefreshToken.token_hash == token_hash)
-            .execution_options(populate_existing=True)
+            select(RefreshToken).where(RefreshToken.token_hash == token_hash).execution_options(populate_existing=True)
         ).scalar_one_or_none()
 
     def claim(self, token_hash: str, now: datetime) -> RefreshToken | None:

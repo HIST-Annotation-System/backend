@@ -5,7 +5,6 @@ from app.models.category import Category
 
 
 class CategoryGroupRepository:
-
     def __init__(self, session: Session):
         self._session = session
 

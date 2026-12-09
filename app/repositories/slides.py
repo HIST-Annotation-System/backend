@@ -38,9 +38,7 @@ class SlideRepository:
         `of=Slide`: the uploader is outer-joined in, and PostgreSQL refuses to lock the nullable side
         of an outer join - only the slide row needs the lock anyway.
         """
-        return self._visible(
-            self._session.get(Slide, slide_id, with_for_update={"of": Slide}, populate_existing=True)
-        )
+        return self._visible(self._session.get(Slide, slide_id, with_for_update={"of": Slide}, populate_existing=True))
 
     def exists(self, slide_id: uuid.UUID) -> bool:
         """Checked against the database, not the session's identity map (another request may have deleted it)."""
@@ -57,9 +55,7 @@ class SlideRepository:
     def get_by_storage_key(self, storage_key: str) -> Slide | None:
         return self._session.scalars(select(Slide).where(Slide.storage_key == storage_key)).first()
 
-    def find_duplicate(
-        self, original_filename: str, file_size_bytes: int, organization_id: int | None
-    ) -> Slide | None:
+    def find_duplicate(self, original_filename: str, file_size_bytes: int, organization_id: int | None) -> Slide | None:
         """A slide (not failed) uploaded from a file with the same name and size - most likely the same file - that
         the people of `organization_id` see: theirs or a global one (for a global upload, a global one)."""
         seen: ColumnElement[bool] = Slide.organization_id.is_(None)

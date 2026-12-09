@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from conftest import Factory, MemoryStorage
 from PIL import Image
 from pydantic import ValidationError
 from sqlalchemy.orm import Session, sessionmaker
@@ -28,7 +29,6 @@ from app.services.hotspots import (
     fail_interrupted_batches,
 )
 from app.services.reannotation_read import full_name_of, metric_value
-from conftest import Factory, MemoryStorage
 
 ALL_FEATURES = {feature.value: 0.0 for feature in HotspotFeature}
 
@@ -175,10 +175,22 @@ class TestListing:
         agree, disagree, unknown = world.hotspot(3), world.hotspot(2), world.hotspot(1)
         world.session.add_all(
             [
-                HotspotAgreement(hotspot_id=agree.id, kappa=0.9, iou=0.1, per_annotator={},
-                                 metric=AgreementMetric.KAPPA, threshold=0.5),
-                HotspotAgreement(hotspot_id=disagree.id, kappa=0.9, iou=0.2, per_annotator={},
-                                 metric=AgreementMetric.IOU, threshold=0.5),
+                HotspotAgreement(
+                    hotspot_id=agree.id,
+                    kappa=0.9,
+                    iou=0.1,
+                    per_annotator={},
+                    metric=AgreementMetric.KAPPA,
+                    threshold=0.5,
+                ),
+                HotspotAgreement(
+                    hotspot_id=disagree.id,
+                    kappa=0.9,
+                    iou=0.2,
+                    per_annotator={},
+                    metric=AgreementMetric.IOU,
+                    threshold=0.5,
+                ),
             ]
         )
         world.session.flush()
@@ -291,7 +303,10 @@ class TestUploadImage:
 class TestBatches:
     def request(self, world: World, slide: Slide, boxes: list[tuple[int, int]], **fields: Any) -> HotspotBatchCreate:
         return HotspotBatchCreate(
-            id=fields.get("id", uuid.uuid4()), slide_id=slide.id, folder_id=world.folder.id, name_prefix="Box",
+            id=fields.get("id", uuid.uuid4()),
+            slide_id=slide.id,
+            folder_id=world.folder.id,
+            name_prefix="Box",
             boxes=boxes,
         )
 
@@ -339,7 +354,10 @@ class TestBatches:
         with pytest.raises(InvalidInputError, match="another organization"):
             world.service.create_batch(
                 HotspotBatchCreate(
-                    id=uuid.uuid4(), slide_id=own_slide.id, folder_id=foreign_folder.id, name_prefix="B",
+                    id=uuid.uuid4(),
+                    slide_id=own_slide.id,
+                    folder_id=foreign_folder.id,
+                    name_prefix="B",
                     boxes=[(0, 0)],
                 )
             )
@@ -384,8 +402,14 @@ class TestBatches:
         for hours_ago, key in ((2, "stale"), (0.5, "fresh")):
             world.session.add(
                 HotspotBatch(
-                    id=uuid.uuid4(), slide_id=slide.id, slide_name="S", folder_id=world.folder.id, name_prefix=key,
-                    boxes=[[0, 0]], status=HotspotBatchStatus.RUNNING, created_at=now - timedelta(hours=hours_ago),
+                    id=uuid.uuid4(),
+                    slide_id=slide.id,
+                    slide_name="S",
+                    folder_id=world.folder.id,
+                    name_prefix=key,
+                    boxes=[[0, 0]],
+                    status=HotspotBatchStatus.RUNNING,
+                    created_at=now - timedelta(hours=hours_ago),
                 )
             )
         world.session.commit()

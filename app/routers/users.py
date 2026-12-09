@@ -33,7 +33,7 @@ def create_account(
     current_admin: ManagerDep,
     account_service: AccountServiceDep,
     organizations: OrganizationServiceDep,
-    session: SessionDep
+    session: SessionDep,
 ) -> Account:
     organization_id = (
         None if request.role == Role.ADMIN else organizations.target_for(current_admin, request.organization_id)
@@ -52,7 +52,7 @@ def update_account(
     account_service: AccountServiceDep,
     auth_service: AuthServiceDep,
     organizations: OrganizationServiceDep,
-    session: SessionDep
+    session: SessionDep,
 ) -> Account:
     if request.organization_id is not None and current_user.role == Role.ADMIN:
         organizations.require(request.organization_id)
@@ -61,7 +61,9 @@ def update_account(
         # A new password ended every session of the account (see `update_profile`); this one goes on, in a new one.
         refresh_token = auth_service.create_refresh_token(account.id)
         session.commit()
-        auth_service.set_token_cookies(response, auth_service.create_access_token(account.id, account.role.value), refresh_token)
+        auth_service.set_token_cookies(
+            response, auth_service.create_access_token(account.id, account.role.value), refresh_token
+        )
         return account
     session.commit()
     return account
@@ -69,10 +71,7 @@ def update_account(
 
 @router.delete("/{account_id}")
 def delete_account(
-    account_id: int,
-    current_admin: ManagerDep,
-    account_service: AccountServiceDep,
-    session: SessionDep
+    account_id: int, current_admin: ManagerDep, account_service: AccountServiceDep, session: SessionDep
 ) -> dict[str, str]:
     account_service.delete_account(current_admin, account_id)
     session.commit()

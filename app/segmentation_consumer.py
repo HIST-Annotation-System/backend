@@ -1,6 +1,6 @@
 """The Celery worker that saves segmentation results; runs apart from the API (see docker-compose.yml).
 
-    celery -A app.segmentation_consumer worker -Q segmentation-results --pool=solo --concurrency=1
+celery -A app.segmentation_consumer worker -Q segmentation-results --pool=solo --concurrency=1
 """
 
 import uuid

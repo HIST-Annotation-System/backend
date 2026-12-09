@@ -71,9 +71,7 @@ class Slide(Base):
     # Joined: every slide listing shows the uploader, so it must not cost a query per slide.
     uploaded_by: Mapped["Account | None"] = relationship(lazy="joined")
     # Null for a global slide: the system admin uploaded it for every organization to see and cut hotspots from.
-    organization_id: Mapped[int | None] = mapped_column(
-        ForeignKey("organizations.id", ondelete="RESTRICT"), index=True
-    )
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), index=True)
 
     @property
     def uploaded_by_name(self) -> str | None:

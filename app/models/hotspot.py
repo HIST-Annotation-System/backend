@@ -75,6 +75,11 @@ class Hotspot(Base):
 
     __tablename__ = "hotspots"
 
+    if TYPE_CHECKING:
+        # Counts mapped with column_property after the classes below.
+        annotation_count: Mapped[int]
+        model_cell_count: Mapped[int]
+
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     folder_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hotspot_folders.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(NAME_MAX_LENGTH))

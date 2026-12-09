@@ -163,7 +163,8 @@ def test_feature_collection_is_qupath_shaped() -> None:
     unclassified = annotation(AnnotationKind.CELL, rect(0, 0, 2, 2))
     area = annotation(AnnotationKind.EXCLUDED, rect(0, 0, 5, 5))
     collection = build_feature_collection(
-        [cell, unknown, unclassified, area], [SimpleNamespace(id=1, name="Tumor")]  # type: ignore[list-item]
+        [cell, unknown, unclassified, area],
+        [SimpleNamespace(id=1, name="Tumor")],  # type: ignore[list-item]
     ).model_dump(mode="json")
 
     assert collection["type"] == "FeatureCollection"

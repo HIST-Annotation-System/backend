@@ -109,13 +109,10 @@ class TagService:
             hotspot.tag_links = [
                 link
                 for link in hotspot.tag_links
-                if link.tag_id not in removed_ids
-                and (link.tag.dimension not in dimensions or link.tag_id in added_ids)
+                if link.tag_id not in removed_ids and (link.tag.dimension not in dimensions or link.tag_id in added_ids)
             ]
             present = {link.tag_id for link in hotspot.tag_links}
-            hotspot.tag_links += [
-                HotspotTag(tag=tag, added_by_id=user.id) for tag in added if tag.id not in present
-            ]
+            hotspot.tag_links += [HotspotTag(tag=tag, added_by_id=user.id) for tag in added if tag.id not in present]
             if _verdict(hotspot) != verdict and not hotspot.layered:
                 hotspot.reannotated_at, hotspot.reannotated_by_id = None, None
         self._hotspots.save_all(hotspots)
@@ -154,17 +151,13 @@ class TagService:
             raise ConflictError(TAG_NAME_TAKEN.format(name=name))
 
     def _require_below_cap(self, weight: int) -> None:
-        cap = custom_weight_cap(
-            tag.weight for tag in self._tags.list_every_organization() if tag.dimension is not None
-        )
+        cap = custom_weight_cap(tag.weight for tag in self._tags.list_every_organization() if tag.dimension is not None)
         if cap is not None and weight >= cap:
             raise InvalidInputError(CUSTOM_WEIGHT_TOO_HIGH.format(cap=cap))
 
     def _require_core_weight_fits(self, core_tag: Tag, weight: int) -> None:
         tags = self._tags.list_every_organization()
-        cap = custom_weight_cap(
-            weight if tag is core_tag else tag.weight for tag in tags if tag.dimension is not None
-        )
+        cap = custom_weight_cap(weight if tag is core_tag else tag.weight for tag in tags if tag.dimension is not None)
         too_heavy = [tag.name for tag in tags if tag.dimension is None and cap is not None and tag.weight >= cap]
         if too_heavy:
             raise ConflictError(CORE_WEIGHT_CONFLICT.format(cap=cap, names=", ".join(too_heavy)))

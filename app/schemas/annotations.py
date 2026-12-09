@@ -97,8 +97,8 @@ def _resolve_class_id(cell_type_id: int | None, class_id: int | str | None) -> i
     if cell_type_id is None and class_id is not None:
         try:
             return int(class_id)
-        except ValueError:
-            raise ValueError("class_id must be convertible to int")
+        except ValueError as err:
+            raise ValueError("class_id must be convertible to int") from err
     return cell_type_id
 
 
@@ -172,7 +172,7 @@ class AnnotationRead(BaseModel):
     # kept); the client removes them. Always empty for cells and slide annotations.
     absorbed_ids: list[uuid.UUID] = []
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def class_id(self) -> str | None:
         return str(self.cell_type_id) if self.cell_type_id is not None else None
