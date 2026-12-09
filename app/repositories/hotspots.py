@@ -34,7 +34,7 @@ class HotspotRepository:
     def _in_scope(self, folder: HotspotFolder | None) -> bool:
         return folder is not None and (self.organization_id is None or folder.organization_id == self.organization_id)
 
-    def _scoped[T: Any](self, statement: Select[T], folder_id: Any) -> Select[T]:
+    def _scoped[*Ts](self, statement: Select[*Ts], folder_id: Any) -> Select[*Ts]:
         """`statement` limited to rows whose folder (the `folder_id` column) is in scope."""
         if self.organization_id is None:
             return statement
