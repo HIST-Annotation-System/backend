@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.exceptions.errors import NotFoundError
-from app.models import HotspotAnnotation, HotspotFolder
+from app.models import Hotspot, HotspotAnnotation, HotspotFolder
 from app.models.hotspot import AnnotationKind
 from app.repositories.hotspots import HotspotRepository
 from app.repositories.organizations import OrganizationRepository
@@ -94,3 +94,11 @@ def test_agreement_settings_of_a_missing_organization(session: Session) -> None:
     with pytest.raises(NotFoundError) as raised:
         service.get_settings(999)
     assert raised.value.message == "Organization 999 does not exist."
+
+
+def test_agreement_of_a_hotspot_whose_folder_is_gone(session: Session) -> None:
+    service = HotspotReannotationService(HotspotRepository(session), OrganizationRepository(session))
+    hotspot = Hotspot(id=uuid.uuid4(), folder_id=uuid.uuid4())
+    with pytest.raises(NotFoundError) as raised:
+        service._organization_of(hotspot)
+    assert raised.value.message == f"Hotspot {hotspot.id} does not exist."

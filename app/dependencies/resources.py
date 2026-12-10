@@ -27,7 +27,7 @@ from app.services.storage import ObjectStorage, ObjectStorageService
 # slides that a viewer opens but this server has not cached yet.
 INGEST_POOL_WORKERS = 2
 INGEST_POOL_THREAD_NAME_PREFIX = "ingest"
-# Connections kept open between requests. Over the SSM tunnel a new one takes seconds, and connections beyond the
+# Connections kept open between requests. A new one takes a while to open, and connections beyond the
 # pool are closed after use, so a viewer loading several things at once must fit in it.
 DB_POOL_SIZE = 10
 DB_MAX_OVERFLOW = 5

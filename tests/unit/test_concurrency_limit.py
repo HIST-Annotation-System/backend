@@ -7,9 +7,13 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 
+from app.core.config import settings
 from app.middleware.concurrency_limit import ConcurrencyLimitMiddleware
 
 pytestmark = pytest.mark.anyio
+
+# The one CloudFront forwards, for the deploy's smoke test.
+API_HEALTH = f"{settings.API_V1_STR}/health"
 
 
 def client_for(limit: int, queue_timeout: float) -> tuple[httpx.AsyncClient, asyncio.Event, list[int]]:
@@ -27,7 +31,9 @@ def client_for(limit: int, queue_timeout: float) -> tuple[httpx.AsyncClient, asy
         return PlainTextResponse("ok")
 
     app = ConcurrencyLimitMiddleware(
-        Starlette(routes=[Route("/slow", slow), Route("/health", health)]), limit=limit, queue_timeout=queue_timeout
+        Starlette(routes=[Route("/slow", slow), Route("/health", health), Route(API_HEALTH, health)]),
+        limit=limit,
+        queue_timeout=queue_timeout,
     )
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
     return client, release, running
@@ -55,10 +61,11 @@ async def test_a_request_queued_too_long_is_turned_away() -> None:
     assert (await first).status_code == 200
 
 
-async def test_health_answers_while_every_slot_is_taken() -> None:
+@pytest.mark.parametrize("path", ["/health", API_HEALTH])
+async def test_health_answers_while_every_slot_is_taken(path: str) -> None:
     client, release, _ = client_for(limit=1, queue_timeout=0.05)
     first = asyncio.create_task(client.get("/slow"))
     await asyncio.sleep(0.01)
-    assert (await client.get("/health")).status_code == 200
+    assert (await client.get(path)).status_code == 200
     release.set()
     await first

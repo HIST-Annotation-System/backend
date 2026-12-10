@@ -93,9 +93,6 @@ def setup_profile(
     auth_service: AuthServiceDep,
     session: SessionDep,
 ) -> TokenResponse:
-    if not current_user.is_first_login:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Profile already set up")
-
     account = account_service.setup_profile(current_user.id, request)
     access_token = auth_service.create_access_token(account.id, account.role.value)
     refresh_token = auth_service.create_refresh_token(account.id)

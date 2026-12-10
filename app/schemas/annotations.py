@@ -173,7 +173,7 @@ class AnnotationRead(BaseModel):
     # The author's copy of a model cell that they have neither changed nor confirmed yet.
     untouched: bool = False
     # Excluded areas merged into this one on save and gone since (the saved draft's own id when another area was
-    # kept); the client removes them. Always empty for cells and slide annotations.
+    # kept); the client removes them. Always empty for cells.
     absorbed_ids: list[uuid.UUID] = []
 
     @computed_field  # type: ignore[prop-decorator]

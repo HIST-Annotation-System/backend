@@ -5,7 +5,7 @@ from conftest import Factory
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
+from app.exceptions.errors import AppError, ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.models import Account, Role
 from app.models.category import Category
 from app.repositories.accounts import AccountRepository, RefreshTokenRepository
@@ -95,10 +95,11 @@ class TestSetupProfile:
         assert account.profile.can_upload is False
 
     def test_only_once(self, world: World) -> None:
-        with pytest.raises(ConflictError, match="already setup"):
+        with pytest.raises(AppError, match="already set up") as raised:
             world.service.setup_profile(
                 world.annotator.id, ProfileSetup(new_password="password1", first_name="A", last_name="B")
             )
+        assert raised.value.status_code == 400
 
     def test_unknown_account(self, world: World) -> None:
         with pytest.raises(NotFoundError):
@@ -123,7 +124,7 @@ class TestUpdateProfile:
 
     def test_annotator_cannot_edit_someone_else(self, world: World) -> None:
         other = world.factory.account(Role.ANNOTATOR, world.org)
-        with pytest.raises(ForbiddenError):
+        with pytest.raises(ForbiddenError, match="another account"):
             world.service.update_profile(world.annotator, other.id, ProfileUpdate(first_name="X"))
 
     def test_org_admin_manages_members_of_their_organization(self, world: World) -> None:

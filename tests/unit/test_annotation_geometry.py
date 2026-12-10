@@ -92,6 +92,10 @@ class TestCurves:
         assert curve is not None and len(curve["points"]) == 3
         assert shape(geometry).area == pytest.approx(600)
 
+    def test_fit_shape_needs_a_polygon_or_a_curve(self) -> None:
+        with pytest.raises(InvalidInputError, match="polygon or a curve"):
+            fit_shape_to_bounds(None, None, 10, 10)
+
     def test_fit_shape_clamps_a_curve_that_leaves_the_image(self) -> None:
         _, curve = fit_shape_to_bounds(None, triangle_curve(), 40, 30)
         assert curve is not None

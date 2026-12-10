@@ -153,6 +153,9 @@ class TestFirstLogin:
         assert client.get("/api/v1/users/").status_code == 200
         assert client.post("/api/v1/auth/refresh").status_code == 200
 
+        again = client.post("/api/v1/auth/setup-profile", json=setup)
+        assert (again.status_code, again.json()) == (400, {"detail": "Profile already set up"})
+
 
 class TestPasswordChange:
     def test_ends_other_sessions_and_keeps_the_current_one(self, client: TestClient, db: Session) -> None:

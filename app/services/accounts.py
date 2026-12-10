@@ -1,4 +1,4 @@
-from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
+from app.exceptions.errors import AppError, ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.models.account import Account, Role
 from app.models.profile import AnnotatorProfile
 from app.repositories.accounts import AccountRepository
@@ -8,8 +8,9 @@ from app.services.auth import AuthService
 
 ACCOUNT_NOT_FOUND = "Account not found."
 USERNAME_TAKEN = "Username already registered."
-PROFILE_ALREADY_SETUP = "Profile already setup."
+PROFILE_ALREADY_SET_UP = "Profile already set up"
 CANNOT_EDIT_ANOTHER_ADMIN = "Cannot edit another admin."
+CANNOT_EDIT_ANOTHER_ACCOUNT = "Cannot edit another account."
 CANNOT_DELETE_ANOTHER_ADMIN = "Cannot delete another admin."
 CANNOT_ASSIGN_ROLE = "Not enough privileges to assign role {role}."
 CANNOT_CHANGE_OWN_ROLE = "Cannot change your own role or organization."
@@ -68,7 +69,7 @@ class AccountService:
     def setup_profile(self, account_id: int, data: ProfileSetup) -> Account:
         account = self.get_account(account_id)
         if not account.is_first_login:
-            raise ConflictError(PROFILE_ALREADY_SETUP)
+            raise AppError(PROFILE_ALREADY_SET_UP)
 
         account.hashed_password = self.auth_service.get_password_hash(data.new_password)
         account.is_first_login = False
@@ -101,7 +102,7 @@ class AccountService:
             self._require_managed(actor, target_account, CANNOT_EDIT_ANOTHER_ADMIN)
             self._change_role_and_organization(actor, target_account, data)
         elif target_account.id != actor.id:
-            raise ForbiddenError(CANNOT_EDIT_ANOTHER_ADMIN)
+            raise ForbiddenError(CANNOT_EDIT_ANOTHER_ACCOUNT)
 
         if data.password:
             target_account.hashed_password = self.auth_service.get_password_hash(data.password)

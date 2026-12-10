@@ -22,7 +22,7 @@ from app.repositories.organizations import OrganizationRepository
 from app.schemas.reannotation import AgreementRead, AgreementSettings
 from app.services.agreement import Cell, compute, polygon_of
 from app.services.hotspot_reader import RATING_MANAGER_ROLES
-from app.services.hotspots import require_hotspot
+from app.services.hotspots import HOTSPOT_NOT_FOUND, require_hotspot
 from app.services.organizations import ORGANIZATION_NOT_FOUND
 from app.services.reannotation_read import MIN_CONFIRMED, agreement_read, confirmed_of, metric_value
 
@@ -179,7 +179,10 @@ class HotspotReannotationService:
 
     def _organization_of(self, hotspot: Hotspot) -> Organization:
         folder = self._hotspots.get_folder(hotspot.folder_id)
-        return self._require_organization(folder.organization_id if folder else 0)
+        if folder is None:
+            # Deleted meanwhile, and its hotspots with it.
+            raise NotFoundError(HOTSPOT_NOT_FOUND.format(hotspot_id=hotspot.id))
+        return self._require_organization(folder.organization_id)
 
     def _require_organization(self, organization_id: int) -> Organization:
         organization = self._organizations.get(organization_id)
