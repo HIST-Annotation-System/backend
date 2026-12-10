@@ -19,7 +19,14 @@ from app.models.tag import TagDimension
 from app.repositories.hotspots import HotspotRepository
 from app.repositories.priority_weights import PriorityWeightRepository
 from app.repositories.slides import SlideRepository
-from app.schemas.hotspots import HotspotBatchCreate, HotspotSort, HotspotStatus, HotspotUpdate, SortOrder
+from app.schemas.hotspots import (
+    BoxFeaturesRequest,
+    HotspotBatchCreate,
+    HotspotSort,
+    HotspotStatus,
+    HotspotUpdate,
+    SortOrder,
+)
 from app.services.hotspot_reader import hotspot_status
 from app.services.hotspots import (
     BATCH_INTERRUPTED,
@@ -438,3 +445,48 @@ class TestReannotationRead:
         assert metric_value(agreement) == 0.5
         agreement.metric = AgreementMetric.IOU
         assert metric_value(agreement) == 0.7
+
+
+class TestBoxFeatures:
+    def request(self, slide: Slide, boxes: list[tuple[int, int]]) -> BoxFeaturesRequest:
+        return BoxFeaturesRequest(slide_id=slide.id, boxes=boxes)
+
+    def test_each_box_once_in_request_order_and_cached(self, world: World) -> None:
+        slide = world.slide()
+        boxes = [(1024, 0), (0, 0), (1024, 0)]
+        first = world.service.box_features(self.request(slide, boxes))
+        assert [(item.x, item.y) for item in first] == [(1024, 0), (0, 0)]
+        assert all(set(item.features) == set(ALL_FEATURES) for item in first)
+        assert world.slides.reads == [(1024, 0), (0, 0)]
+        again = world.service.box_features(self.request(slide, [(0, 0)]))
+        assert again[0].features == first[1].features
+        assert world.slides.reads == [(1024, 0), (0, 0)]
+
+    def test_box_touching_the_edge_fits(self, world: World) -> None:
+        slide = world.slide(width=2048, height=1024)
+        assert len(world.service.box_features(self.request(slide, [(1024, 0)]))) == 1
+
+    @pytest.mark.parametrize(
+        ("box", "size"), [((1025, 0), (2048, 1024)), ((0, 1), (2048, 1024)), ((0, 0), (None, None))]
+    )
+    def test_box_must_lie_inside_the_slide(
+        self, world: World, box: tuple[int, int], size: tuple[int | None, int | None]
+    ) -> None:
+        slide = world.slide(width=size[0], height=size[1])
+        with pytest.raises(InvalidInputError) as raised:
+            world.service.box_features(self.request(slide, [(0, 0), box]))
+        assert raised.value.message == f"The box at ({box[0]}, {box[1]}) does not lie wholly inside the slide."
+
+    def test_create_batch_reports_the_first_box_outside(self, world: World) -> None:
+        slide = world.slide(width=2048, height=1024)
+        request = HotspotBatchCreate(
+            id=uuid.uuid4(), slide_id=slide.id, folder_id=world.folder.id, name_prefix="B", boxes=[(0, 1), (1025, 0)]
+        )
+        with pytest.raises(InvalidInputError) as raised:
+            world.service.create_batch(request)
+        assert raised.value.message == "The box at (0, 1) does not lie wholly inside the slide."
+
+    def test_slide_must_be_ready(self, world: World) -> None:
+        slide = world.slide(status=SlideStatus.PROCESSING)
+        with pytest.raises(ConflictError):
+            world.service.box_features(self.request(slide, [(0, 0)]))

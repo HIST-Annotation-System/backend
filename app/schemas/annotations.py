@@ -102,6 +102,18 @@ def _resolve_class_id(cell_type_id: int | None, class_id: int | str | None) -> i
     return cell_type_id
 
 
+def _resolved_cell_type(
+    kind: AnnotationKind | None, cell_type_id: int | None, class_id: int | str | None
+) -> int | None:
+    """The cell type given as `cell_type_id` or its `class_id` alias: required for a cell, refused for an area."""
+    cell_type_id = _resolve_class_id(cell_type_id, class_id)
+    if kind == AnnotationKind.EXCLUDED and cell_type_id is not None:
+        raise ValueError(EXCLUDED_WITH_CELL_TYPE)
+    if kind == AnnotationKind.CELL and cell_type_id is None:
+        raise ValueError(CELL_TYPE_REQUIRED)
+    return cell_type_id
+
+
 class AnnotationCreate(BaseModel):
     # The annotator's own UUID (keeps its undo/redo history consistent); generated when omitted.
     id: uuid.UUID | None = None
@@ -113,11 +125,7 @@ class AnnotationCreate(BaseModel):
 
     @model_validator(mode="after")
     def _resolve_cell_type(self) -> Self:
-        self.cell_type_id = _resolve_class_id(self.cell_type_id, self.class_id)
-        if self.kind == AnnotationKind.EXCLUDED and self.cell_type_id is not None:
-            raise ValueError(EXCLUDED_WITH_CELL_TYPE)
-        if self.kind == AnnotationKind.CELL and self.cell_type_id is None:
-            raise ValueError(CELL_TYPE_REQUIRED)
+        self.cell_type_id = _resolved_cell_type(self.kind, self.cell_type_id, self.class_id)
         return self
 
 
@@ -134,11 +142,7 @@ class AnnotationUpdate(BaseModel):
 
     @model_validator(mode="after")
     def _require_change(self) -> Self:
-        self.cell_type_id = _resolve_class_id(self.cell_type_id, self.class_id)
-        if self.kind == AnnotationKind.EXCLUDED and self.cell_type_id is not None:
-            raise ValueError(EXCLUDED_WITH_CELL_TYPE)
-        if self.kind == AnnotationKind.CELL and self.cell_type_id is None:
-            raise ValueError(CELL_TYPE_REQUIRED)
+        self.cell_type_id = _resolved_cell_type(self.kind, self.cell_type_id, self.class_id)
         if (
             self.kind is None
             and self.cell_type_id is None

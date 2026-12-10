@@ -93,6 +93,11 @@ def require_hotspot(hotspots: HotspotRepository, hotspot_id: uuid.UUID) -> Hotsp
     return hotspot
 
 
+def _require_box_inside(slide: Slide, x: int, y: int) -> None:
+    if x + HOTSPOT_BOX_SIZE > (slide.width or 0) or y + HOTSPOT_BOX_SIZE > (slide.height or 0):
+        raise InvalidInputError(BOX_OUTSIDE_SLIDE.format(x=x, y=y))
+
+
 def _disagreement(hotspot: Hotspot) -> float | None:
     """How far the annotators are from perfect agreement on the organization's chosen metric; None until they have
     been compared."""
@@ -239,8 +244,7 @@ class HotspotService:
         slide = require_slide(self._slides, data.slide_id, ready=True)
         results: list[BoxFeatures] = []
         for x, y in dict.fromkeys(data.boxes):
-            if x + HOTSPOT_BOX_SIZE > (slide.width or 0) or y + HOTSPOT_BOX_SIZE > (slide.height or 0):
-                raise InvalidInputError(BOX_OUTSIDE_SLIDE.format(x=x, y=y))
+            _require_box_inside(slide, x, y)
             key = (slide.id, x, y)
             with _box_features_lock:
                 features = _box_features_cache.get(key)
@@ -267,8 +271,7 @@ class HotspotService:
         if slide.organization_id is not None and folder_organization != slide.organization_id:
             raise InvalidInputError(OTHER_ORGANIZATION_FOLDER)
         for x, y in data.boxes:
-            if x + HOTSPOT_BOX_SIZE > (slide.width or 0) or y + HOTSPOT_BOX_SIZE > (slide.height or 0):
-                raise InvalidInputError(BOX_OUTSIDE_SLIDE.format(x=x, y=y))
+            _require_box_inside(slide, x, y)
         batch = HotspotBatch(
             id=data.id,
             slide_id=slide.id,

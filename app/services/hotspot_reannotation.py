@@ -23,12 +23,12 @@ from app.schemas.reannotation import AgreementRead, AgreementSettings
 from app.services.agreement import Cell, compute, polygon_of
 from app.services.hotspot_reader import RATING_MANAGER_ROLES
 from app.services.hotspots import require_hotspot
+from app.services.organizations import ORGANIZATION_NOT_FOUND
 from app.services.reannotation_read import MIN_CONFIRMED, agreement_read, confirmed_of, metric_value
 
 NOT_LAYERED = "This hotspot was annotated before layers existed; it is marked reannotated by hand."
 SEGMENTATION_PENDING = "The model is still segmenting this hotspot; start once its cells have arrived."
 NOT_STARTED = "You have not started reannotating this hotspot."
-ORGANIZATION_NOT_FOUND = "Organization {organization_id} does not exist."
 
 
 def _cell(annotation: HotspotAnnotation) -> Cell:

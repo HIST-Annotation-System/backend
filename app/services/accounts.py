@@ -99,11 +99,9 @@ class AccountService:
         is_admin = actor.role in (Role.ADMIN, Role.ORG_ADMIN)
         if is_admin:
             self._require_managed(actor, target_account, CANNOT_EDIT_ANOTHER_ADMIN)
+            self._change_role_and_organization(actor, target_account, data)
         elif target_account.id != actor.id:
             raise ForbiddenError(CANNOT_EDIT_ANOTHER_ADMIN)
-
-        if is_admin:
-            self._change_role_and_organization(actor, target_account, data)
 
         if data.password:
             target_account.hashed_password = self.auth_service.get_password_hash(data.password)
