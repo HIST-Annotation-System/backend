@@ -99,7 +99,7 @@ ManagerDep = Annotated[Account, Depends(require_manager)]
 
 async def require_upload(current_user: CurrentUserDep) -> Account:
     """Administrators, and the annotators given "can upload files" (the profile's `can_upload`)."""
-    if current_user.role in (Role.ADMIN, Role.ORG_ADMIN) or current_user.profile.can_upload:
+    if current_user.role.is_manager or current_user.profile.can_upload:
         return current_user
     raise ForbiddenError(NOT_ENOUGH_PRIVILEGES)
 

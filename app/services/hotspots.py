@@ -15,7 +15,7 @@ from app.exceptions.errors import (
     InvalidInputError,
     NotFoundError,
 )
-from app.models.account import Account, Role
+from app.models.account import Account
 from app.models.hotspot import Hotspot, HotspotBatch, HotspotBatchStatus, HotspotFolder
 from app.models.priority_weight import PriorityComponent
 from app.models.slide import Slide
@@ -309,7 +309,7 @@ class HotspotService:
         hotspot = require_hotspot(self._hotspots, hotspot_id)
         renames = data.name is not None and data.name != hotspot.name
         moves = data.folder_id is not None and data.folder_id != hotspot.folder_id
-        if (renames or moves) and user.role not in (Role.ADMIN, Role.ORG_ADMIN):
+        if (renames or moves) and not user.role.is_manager:
             raise ForbiddenError(MANAGERS_ONLY)
         if data.folder_id is not None and data.folder_id != hotspot.folder_id:
             target = self._require_folder(data.folder_id)

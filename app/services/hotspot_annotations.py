@@ -2,7 +2,7 @@ import uuid
 from typing import Any
 
 from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
-from app.models.account import Account, Role
+from app.models.account import Account
 from app.models.hotspot import AnnotationKind, AnnotationSource, Hotspot, HotspotAnnotation
 from app.models.reannotation import ReannotationStatus
 from app.repositories.cell_types import CellTypeRepository
@@ -58,7 +58,7 @@ class HotspotAnnotationService:
             if item.origin_id is not None and _is_untouched(item, model_cells.get(item.origin_id))
         }
         annotations = [item for item in annotations if item.id not in untouched or item.created_by_id == viewer.id]
-        if viewer.role not in (Role.ADMIN, Role.ORG_ADMIN):
+        if not viewer.role.is_manager:
             annotations = [
                 item for item in annotations if item.source == AnnotationSource.MODEL or item.created_by_id == viewer.id
             ]

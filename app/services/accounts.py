@@ -71,7 +71,7 @@ class AccountService:
         """Annotators edit only themselves; administrators edit the accounts they manage (see `_require_managed`),
         including the role, and the system admin the organization."""
         target_account = self.get_account(target_account_id)
-        is_admin = actor.role in (Role.ADMIN, Role.ORG_ADMIN)
+        is_admin = actor.role.is_manager
         if is_admin:
             self._require_managed(actor, target_account, CANNOT_EDIT_ANOTHER_ADMIN)
             self._change_role_and_organization(actor, target_account, data)

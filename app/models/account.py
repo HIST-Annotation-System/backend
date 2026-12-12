@@ -18,6 +18,11 @@ class Role(str, enum.Enum):
     ANNOTATOR = "ANNOTATOR"
     ORG_ADMIN = "ORG_ADMIN"
 
+    @property
+    def is_manager(self) -> bool:
+        """An administrator, of the system or of an organization."""
+        return self in (Role.ADMIN, Role.ORG_ADMIN)
+
 
 class Account(Base):
     __tablename__ = "accounts"

@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from sqlalchemy.exc import IntegrityError
 
 from app.exceptions.errors import ConflictError, NotFoundError
-from app.models.account import Account, Role
+from app.models.account import Account
 from app.models.hotspot import AnnotationKind, AnnotationSource, Hotspot, HotspotAnnotation, SegmentationStatus
 from app.models.organization import Organization
 from app.models.reannotation import HotspotAgreement, HotspotReannotation, ReannotationStatus
@@ -151,7 +151,7 @@ class HotspotReannotationService:
             hotspot.reannotated_at, hotspot.reannotated_by_id = datetime.now(UTC), actor.id if actor else None
 
     def _read(self, hotspot: Hotspot, viewer: Account) -> AgreementRead:
-        return agreement_read(hotspot, viewer, per_annotator=viewer.role in (Role.ADMIN, Role.ORG_ADMIN))
+        return agreement_read(hotspot, viewer, per_annotator=viewer.role.is_manager)
 
     def _model_cells(self, hotspot_id: uuid.UUID) -> Sequence[HotspotAnnotation]:
         return [
