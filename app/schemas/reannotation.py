@@ -2,17 +2,18 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, Self
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app.models.organization import AgreementMetric
 from app.models.reannotation import ReannotationStatus
+from app.schemas.base import Schema
 
 if TYPE_CHECKING:
     from app.models.account import Account
     from app.models.hotspot import Hotspot
 
 
-class ReannotationSummary(BaseModel):
+class ReannotationSummary(Schema):
     """Where a hotspot's reannotation stands, as everyone sees it (also listed with every hotspot)."""
 
     # The viewer's own status; null until they start.
@@ -43,7 +44,7 @@ class ReannotationSummary(BaseModel):
         )
 
 
-class ParticipantRead(BaseModel):
+class ParticipantRead(Schema):
     account_id: int
     username: str
     full_name: str | None
@@ -51,7 +52,7 @@ class ParticipantRead(BaseModel):
     confirmed_at: datetime | None
 
 
-class AnnotatorFiguresRead(BaseModel):
+class AnnotatorFiguresRead(Schema):
     """One confirmed annotator: how the group does without them, and what they changed of the model's cells."""
 
     account_id: int
@@ -73,6 +74,6 @@ class AgreementRead(ReannotationSummary):
     annotators: list[AnnotatorFiguresRead] | None = None
 
 
-class AgreementSettings(BaseModel):
+class AgreementSettings(Schema):
     metric: AgreementMetric
     threshold: Annotated[float, Field(ge=0, le=1)]

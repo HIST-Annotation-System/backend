@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 from app.core.constants import NAME_MAX_LENGTH, NAME_MIN_LENGTH
 from app.models.account import Account
@@ -15,6 +15,7 @@ from app.models.hotspot import (
     HotspotStatus,
     SegmentationStatus,
 )
+from app.schemas.base import Schema
 from app.schemas.reannotation import ReannotationSummary
 from app.schemas.tags import TagRead
 
@@ -51,7 +52,7 @@ class SortOrder(enum.StrEnum):
     DESC = "desc"
 
 
-class HotspotFolderWrite(BaseModel):
+class HotspotFolderWrite(Schema):
     name: Name
 
 
@@ -60,7 +61,7 @@ class HotspotFolderCreate(HotspotFolderWrite):
     organization_id: int | None = None
 
 
-class HotspotFolderRead(BaseModel):
+class HotspotFolderRead(Schema):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -73,7 +74,7 @@ class HotspotFolderRead(BaseModel):
 BoxCorner = tuple[Annotated[int, Field(ge=0)], Annotated[int, Field(ge=0)]]
 
 
-class HotspotBatchCreate(BaseModel):
+class HotspotBatchCreate(Schema):
     """Fixed-size slide squares to cut out into hotspots, each named `{name_prefix} ({x}, {y})`."""
 
     # Chosen by the client, so a retried request does not start the batch twice.
@@ -91,21 +92,21 @@ class HotspotBatchCreate(BaseModel):
         return self
 
 
-class BoxFeaturesRequest(BaseModel):
+class BoxFeaturesRequest(Schema):
     """Slide squares whose image descriptors to compute before they are cut out (repeated corners are fine)."""
 
     slide_id: uuid.UUID
     boxes: list[BoxCorner] = Field(min_length=1, max_length=HOTSPOT_BATCH_MAX_BOXES)
 
 
-class BoxFeatures(BaseModel):
+class BoxFeatures(Schema):
     x: int
     y: int
     # The same descriptors a hotspot cut from this square gets (see app.services.hotspot_features).
     features: dict[str, float]
 
 
-class HotspotBatchRead(BaseModel):
+class HotspotBatchRead(Schema):
     id: uuid.UUID
     slide_id: uuid.UUID
     slide_name: str
@@ -118,7 +119,7 @@ class HotspotBatchRead(BaseModel):
     created_at: datetime
 
 
-class HotspotUpdate(BaseModel):
+class HotspotUpdate(Schema):
     name: Name | None = None
     folder_id: uuid.UUID | None = None
 
@@ -129,7 +130,7 @@ class HotspotUpdate(BaseModel):
         return self
 
 
-class HotspotRead(BaseModel):
+class HotspotRead(Schema):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID

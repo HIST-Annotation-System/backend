@@ -1,16 +1,17 @@
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import ConfigDict, StringConstraints
 
 from app.core.constants import PASSWORD_MIN_LENGTH
 from app.models.account import Role
+from app.schemas.base import Schema
 from app.schemas.organizations import OrganizationRef
 
 # Whitespace counts: a password is taken as typed.
 Password = Annotated[str, StringConstraints(min_length=PASSWORD_MIN_LENGTH)]
 
 
-class AccountCreate(BaseModel):
+class AccountCreate(Schema):
     username: str
     password: Password
     role: Role = Role.ANNOTATOR
@@ -19,13 +20,13 @@ class AccountCreate(BaseModel):
     organization_id: int | None = None
 
 
-class ProfileSetup(BaseModel):
+class ProfileSetup(Schema):
     new_password: Password
     first_name: str
     last_name: str
 
 
-class ProfileUpdate(BaseModel):
+class ProfileUpdate(Schema):
     first_name: str | None = None
     last_name: str | None = None
     can_upload: bool | None = None
@@ -35,7 +36,7 @@ class ProfileUpdate(BaseModel):
     organization_id: int | None = None
 
 
-class AnnotatorProfileResponse(BaseModel):
+class AnnotatorProfileResponse(Schema):
     id: int
     first_name: str
     last_name: str
@@ -44,7 +45,7 @@ class AnnotatorProfileResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class AccountResponse(BaseModel):
+class AccountResponse(Schema):
     id: int
     username: str
     role: Role

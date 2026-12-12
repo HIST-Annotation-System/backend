@@ -3,9 +3,10 @@ import uuid
 from datetime import datetime
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, computed_field, field_validator, model_validator
+from pydantic import ConfigDict, computed_field, field_validator, model_validator
 
 from app.models.hotspot import AnnotationKind, AnnotationSource
+from app.schemas.base import Schema
 
 ANNOTATION_MAX_VERTICES = 10_000
 POLYGON_SINGLE_RING = "A polygon must have exactly one exterior ring (holes are not supported)."
@@ -25,7 +26,7 @@ CURVE_NOT_FINITE = "Curve coordinates must be finite numbers."
 Position = tuple[float, float]
 
 
-class PolygonGeometry(BaseModel):
+class PolygonGeometry(Schema):
     """GeoJSON Polygon in level-0 slide pixels: one exterior ring, closed automatically."""
 
     type: Literal["Polygon"] = "Polygon"
@@ -49,7 +50,7 @@ class PolygonGeometry(BaseModel):
         return [ring]
 
 
-class CurvePoint(BaseModel):
+class CurvePoint(Schema):
     """A corner, or a smooth point with two cubic Bézier handles."""
 
     type: Literal["corner", "curve"]
@@ -73,7 +74,7 @@ class CurvePoint(BaseModel):
         return self
 
 
-class CurveGeometry(BaseModel):
+class CurveGeometry(Schema):
     """Closed Bézier path in the same pixels as the polygon, which is derived from it."""
 
     points: list[CurvePoint]
@@ -114,7 +115,7 @@ def _resolved_cell_type(
     return cell_type_id
 
 
-class AnnotationCreate(BaseModel):
+class AnnotationCreate(Schema):
     # The annotator's own UUID (keeps its undo/redo history consistent); generated when omitted.
     id: uuid.UUID | None = None
     kind: AnnotationKind = AnnotationKind.CELL
@@ -129,7 +130,7 @@ class AnnotationCreate(BaseModel):
         return self
 
 
-class AnnotationUpdate(BaseModel):
+class AnnotationUpdate(Schema):
     """A switch to `excluded` clears the cell type; a switch to `cell` needs one."""
 
     kind: AnnotationKind | None = None
@@ -154,7 +155,7 @@ class AnnotationUpdate(BaseModel):
         return self
 
 
-class AnnotationRead(BaseModel):
+class AnnotationRead(Schema):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -182,12 +183,12 @@ class AnnotationRead(BaseModel):
         return str(self.cell_type_id) if self.cell_type_id is not None else None
 
 
-class AnnotationClassification(BaseModel):
+class AnnotationClassification(Schema):
     name: str
     color: tuple[int, int, int]
 
 
-class AnnotationFeatureProperties(BaseModel):
+class AnnotationFeatureProperties(Schema):
     """QuPath-style feature properties."""
 
     objectType: Literal["annotation"] = "annotation"
@@ -195,13 +196,13 @@ class AnnotationFeatureProperties(BaseModel):
     kind: AnnotationKind = AnnotationKind.CELL
 
 
-class AnnotationFeature(BaseModel):
+class AnnotationFeature(Schema):
     type: Literal["Feature"] = "Feature"
     id: uuid.UUID
     geometry: PolygonGeometry
     properties: AnnotationFeatureProperties
 
 
-class AnnotationFeatureCollection(BaseModel):
+class AnnotationFeatureCollection(Schema):
     type: Literal["FeatureCollection"] = "FeatureCollection"
     features: list[AnnotationFeature]

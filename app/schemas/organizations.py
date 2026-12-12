@@ -1,15 +1,16 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import ConfigDict
 
+from app.schemas.base import Schema
 from app.schemas.hotspots import Name
 
 
-class OrganizationWrite(BaseModel):
+class OrganizationWrite(Schema):
     name: Name
 
 
-class OrganizationRef(BaseModel):
+class OrganizationRef(Schema):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
