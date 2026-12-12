@@ -293,7 +293,6 @@ request and response schemas is the generated OpenAPI documentation at `/docs`.
 | `/organizations`, `/users` | `organizations.py`, `users.py` | Organizations, accounts |
 | `/upload` | `upload.py` | Multipart upload of slides with presigned URLs, import from the bucket |
 | `/slides` | `slides.py` | Slide library, metadata, Deep Zoom descriptor and tiles, thumbnail, region export |
-| `/storage` | `storage.py` | Browsing the bucket (admin) |
 | `/hotspots`, `/hotspot-folders`, `/hotspot-batches`, `/hotspot-boxes` | `hotspots.py` | Hotspot catalog and images, folders, cutting hotspots out of slides, annotations, reannotation, agreement |
 | `/tags`, `/cell-types`, `/priority-weights` | `tags.py`, `cell_types.py`, `priority_weights.py` | Shared dictionaries, managed by the admin |
 | `/stats` | `stats.py` | Annotation statistics |

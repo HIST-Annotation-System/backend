@@ -162,7 +162,6 @@ class AuthService:
         if refresh_token:
             refresh_max_age = int(timedelta(days=self.settings.REFRESH_TOKEN_EXPIRE_DAYS).total_seconds())
             self._set_cookie(response, REFRESH_TOKEN_COOKIE, refresh_token, refresh_max_age, self.refresh_cookie_path)
-            self._delete_legacy_refresh_cookie(response)
 
     def _set_cookie(self, response: "fastapi.Response", key: str, value: str, max_age: int, path: str) -> None:
         response.set_cookie(
@@ -178,10 +177,3 @@ class AuthService:
     def clear_token_cookies(self, response: "fastapi.Response") -> None:
         response.delete_cookie(ACCESS_TOKEN_COOKIE, path="/")
         response.delete_cookie(REFRESH_TOKEN_COOKIE, path=self.refresh_cookie_path)
-        self._delete_legacy_refresh_cookie(response)
-
-    @staticmethod
-    def _delete_legacy_refresh_cookie(response: "fastapi.Response") -> None:
-        # Refresh cookies used to be set on "/". A browser holding one would send it alongside the new one, and the
-        # server would read the stale one: remove it whenever a new one is set.
-        response.delete_cookie(REFRESH_TOKEN_COOKIE, path="/")

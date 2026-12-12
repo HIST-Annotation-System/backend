@@ -13,11 +13,6 @@ def list_cell_types(service: CellTypeServiceDep, _user: CurrentUserDep) -> list[
     return service.list_cell_types()
 
 
-@router.get("/{cell_type_id}", response_model=CellTypeRead)
-def get_cell_type(cell_type_id: int, service: CellTypeServiceDep, _user: CurrentUserDep) -> CellTypeRead:
-    return service.get_cell_type(cell_type_id)
-
-
 @router.post("/", response_model=CellTypeRead, status_code=status.HTTP_201_CREATED)
 def create_cell_type(data: CellTypeCreate, service: CellTypeServiceDep, _admin: AdminDep) -> CellTypeRead:
     """409 if a cell type with the same name (ignoring letter case and extra spaces) already exists."""

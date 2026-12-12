@@ -127,9 +127,9 @@ class TestAdminOnly:
 
 class TestReadsForEveryone:
     @pytest.mark.parametrize("role", [Role.ANNOTATOR, Role.ORG_ADMIN, Role.ADMIN])
-    @pytest.mark.parametrize("path", ["/api/v1/cell-types/", "/api/v1/priority-weights/", "/api/v1/cell-types/{id}"])
+    @pytest.mark.parametrize("path", ["/api/v1/cell-types/", "/api/v1/priority-weights/"])
     def test_any_signed_in_user_reads(
         self, client: TestClient, session_factory: sessionmaker[Session], role: Role, path: str
     ) -> None:
         sign_in(client, session_factory, role)
-        assert client.get(path.format(id=seed_cell_type(session_factory))).status_code == 200
+        assert client.get(path).status_code == 200

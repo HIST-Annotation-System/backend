@@ -25,8 +25,6 @@ logger = logging.getLogger(__name__)
 PRESIGNED_URL_EXPIRATION_SECONDS = 3600
 STORAGE_UNAVAILABLE = "Object storage is unavailable."
 STORAGE_OBJECT_MISSING = "The file is not in object storage."
-# Generous enough that a single request covers a normal-sized bucket level; the browser pages via next_token.
-BROWSE_PAGE_SIZE = 500
 # The most keys S3 deletes in one request.
 DELETE_BATCH_SIZE = 1000
 
@@ -36,15 +34,6 @@ class StorageObject:
     key: str
     size: int
     last_modified: datetime
-
-
-@dataclass(frozen=True)
-class StoragePage:
-    """One level of a `list_objects` browse: subfolders (common prefixes) and objects."""
-
-    prefixes: list[str]
-    objects: list[StorageObject]
-    next_token: str | None
 
 
 @dataclass(frozen=True)
@@ -72,10 +61,6 @@ class ObjectStorage(Protocol):
     def put_bytes(self, key: str, data: bytes, content_type: str) -> None: ...
 
     def get_bytes(self, key: str) -> bytes: ...
-
-    def list_objects(self, prefix: str, continuation_token: str | None) -> StoragePage: ...
-
-    def get_presigned_get_url(self, key: str) -> str: ...
 
     def iter_keys(self, prefix: str) -> Iterator[StorageObject]: ...
 
@@ -195,35 +180,8 @@ class ObjectStorageService:
         with _storage_errors():
             return self._client.get_object(Bucket=self._bucket, Key=key)["Body"].read()
 
-    def list_objects(self, prefix: str, continuation_token: str | None) -> StoragePage:
-        with _storage_errors():
-            if continuation_token:
-                response = self._client.list_objects_v2(
-                    Bucket=self._bucket,
-                    Prefix=prefix,
-                    Delimiter="/",
-                    MaxKeys=BROWSE_PAGE_SIZE,
-                    ContinuationToken=continuation_token,
-                )
-            else:
-                response = self._client.list_objects_v2(
-                    Bucket=self._bucket, Prefix=prefix, Delimiter="/", MaxKeys=BROWSE_PAGE_SIZE
-                )
-            objects = list(_objects(response.get("Contents", []), prefix))
-            prefixes = [item["Prefix"] for item in response.get("CommonPrefixes", [])]
-            next_token = response.get("NextContinuationToken") if response.get("IsTruncated") else None
-            return StoragePage(prefixes=prefixes, objects=objects, next_token=next_token)
-
-    def get_presigned_get_url(self, key: str) -> str:
-        with _storage_errors():
-            return self._presigner.generate_presigned_url(
-                ClientMethod="get_object",
-                Params={"Bucket": self._bucket, "Key": key},
-                ExpiresIn=PRESIGNED_URL_EXPIRATION_SECONDS,
-            )
-
     def iter_keys(self, prefix: str) -> Iterator[StorageObject]:
-        """Every object under `prefix`, at any depth (unlike the one-level `list_objects` browse)."""
+        """Every object under `prefix`, at any depth."""
         with _storage_errors():
             for page in self._client.get_paginator("list_objects_v2").paginate(Bucket=self._bucket, Prefix=prefix):
                 yield from _objects(page.get("Contents", []), prefix)

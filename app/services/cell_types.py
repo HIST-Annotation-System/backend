@@ -19,9 +19,6 @@ class CellTypeService:
     def list_cell_types(self) -> list[CellTypeRead]:
         return [CellTypeRead.model_validate(ct) for ct in self._cell_types.list_all()]
 
-    def get_cell_type(self, cell_type_id: int) -> CellTypeRead:
-        return CellTypeRead.model_validate(self._require(cell_type_id))
-
     def create_cell_type(self, data: CellTypeCreate) -> CellTypeRead:
         self._require_unique_name(data.name)
         return CellTypeRead.model_validate(self._save(CellType(name=data.name)))

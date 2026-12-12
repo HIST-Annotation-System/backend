@@ -136,15 +136,14 @@ class TestCellTypes:
         with pytest.raises(ValidationError):
             CellTypeCreate(name=raw)
 
-    def test_create_list_get(self, service: CellTypeService) -> None:
-        b = service.create_cell_type(CellTypeCreate(name="B"))
+    def test_create_and_list(self, service: CellTypeService) -> None:
+        service.create_cell_type(CellTypeCreate(name="B"))
         service.create_cell_type(CellTypeCreate(name="A"))
         assert [t.name for t in service.list_cell_types()] == ["A", "B"]
-        assert service.get_cell_type(b.id).name == "B"
 
     def test_unknown(self, service: CellTypeService) -> None:
         with pytest.raises(NotFoundError):
-            service.get_cell_type(42)
+            service.delete_cell_type(42)
 
     def test_names_are_unique_ignoring_case(self, service: CellTypeService) -> None:
         service.create_cell_type(CellTypeCreate(name="Lymphocyte"))

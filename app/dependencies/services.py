@@ -29,7 +29,6 @@ from app.services.slide_ingest import SlideIngestService, fail_interrupted_inges
 from app.services.slide_upload import SlideUploadService
 from app.services.slides import SlideService, require_slide
 from app.services.stats import StatsService
-from app.services.storage_browser import StorageBrowserService
 from app.services.tags import TagService
 
 
@@ -148,10 +147,6 @@ async def get_organization_service(session: SessionDep) -> OrganizationService:
     return OrganizationService(OrganizationRepository(session))
 
 
-async def get_storage_browser_service(resources: ResourcesDep) -> StorageBrowserService:
-    return StorageBrowserService(resources.storage)
-
-
 def get_stats_service(
     session: SessionDep, scope: OrgScopeDep, organization_id: Annotated[int | None, Query()] = None
 ) -> StatsService:
@@ -175,4 +170,3 @@ TagServiceDep = Annotated[TagService, Depends(get_tag_service)]
 PriorityWeightServiceDep = Annotated[PriorityWeightService, Depends(get_priority_weight_service)]
 StatsServiceDep = Annotated[StatsService, Depends(get_stats_service)]
 OrganizationServiceDep = Annotated[OrganizationService, Depends(get_organization_service)]
-StorageBrowserServiceDep = Annotated[StorageBrowserService, Depends(get_storage_browser_service)]

@@ -20,7 +20,6 @@ from app.routers import (
     priority_weights,
     slides,
     stats,
-    storage,
     tags,
     upload,
     users,
@@ -76,7 +75,6 @@ def create_app(
     app.include_router(tags.router, prefix=f"{API_PREFIX}/tags", tags=["Tags"])
     app.include_router(priority_weights.router, prefix=f"{API_PREFIX}/priority-weights", tags=["Priority weights"])
     app.include_router(stats.router, prefix=f"{API_PREFIX}/stats", tags=["Stats"])
-    app.include_router(storage.router, prefix=f"{API_PREFIX}/storage", tags=["Storage"])
 
     # /health for the host's own checks; the API path is the one CloudFront forwards, for the deploy's smoke test.
     @app.get("/health", tags=["Health"])
