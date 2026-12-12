@@ -87,7 +87,7 @@ class TestConfig:
 
     def test_database_url_is_built_from_parts(self) -> None:
         settings = Settings(
-            _env_file=None,  # type: ignore[call-arg]
+            _env_file=None,
             BUCKET_ENDPOINT="e",
             BUCKET_ACCESS_KEY="a",
             BUCKET_SECRET_KEY="s",
@@ -100,11 +100,9 @@ class TestConfig:
             POSTGRES_DB="wsi",
             JWT_SECRET="x",
             JWT_ALGORITHM="HS256",
-            ADMIN_USERNAME="admin",
-            ADMIN_PASSWORD="admin",
             BACKEND_CORS_ORIGINS="http://localhost:5173,http://127.0.0.1:5173",
         )
-        assert str(settings.DATABASE_URL) == "postgresql+psycopg://user:pw@db:6543/wsi"
+        assert settings.DATABASE_URL.render_as_string(hide_password=False) == "postgresql+psycopg://user:pw@db:6543/wsi"
         assert [str(origin).rstrip("/") for origin in settings.BACKEND_CORS_ORIGINS] == [
             "http://localhost:5173",
             "http://127.0.0.1:5173",

@@ -4,7 +4,7 @@ from collections.abc import Iterable, Sequence
 from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.models.account import Account, Role
 from app.models.hotspot import Hotspot
-from app.models.tag import HotspotTag, Tag, TagDimension
+from app.models.tag import HotspotTag, Tag
 from app.repositories.hotspots import HotspotRepository
 from app.repositories.tags import TagRepository
 from app.schemas.tags import TagCreate, TagRead, TagUpdate
@@ -26,10 +26,6 @@ def custom_weight_cap(core_weights: Iterable[int]) -> int | None:
     """Custom tags must weigh less than this, so the core verdicts always dominate; None when no core tag
     weighs anything."""
     return min((weight for weight in core_weights if weight > 0), default=None)
-
-
-def _verdict(hotspot: Hotspot) -> tuple[Tag | None, ...]:
-    return tuple(hotspot.dimension_tag(dimension) for dimension in TagDimension)
 
 
 class TagService:
@@ -85,9 +81,7 @@ class TagService:
     def tag_hotspots(
         self, hotspot_ids: Sequence[uuid.UUID], add: Sequence[int], remove: Sequence[int], user: Account
     ) -> list[Hotspot]:
-        """Remove, then add tags. A core tag replaces the hotspot's tag of the same dimension; a changed verdict
-        sends a hotspot marked reannotated by hand back to the queue (one reannotated in layers keeps its verdict
-        from the agreement)."""
+        """Remove, then add tags. A core tag replaces the hotspot's tag of the same dimension."""
         hotspots = self._require_hotspots(hotspot_ids)
         added = self._require_tags(add)
         self._require_tags(remove)
@@ -105,7 +99,6 @@ class TagService:
         # A tag both removed and added is kept as it is.
         removed_ids = set(remove) - added_ids
         for hotspot in hotspots:
-            verdict = _verdict(hotspot)
             hotspot.tag_links = [
                 link
                 for link in hotspot.tag_links
@@ -113,8 +106,6 @@ class TagService:
             ]
             present = {link.tag_id for link in hotspot.tag_links}
             hotspot.tag_links += [HotspotTag(tag=tag, added_by_id=user.id) for tag in added if tag.id not in present]
-            if _verdict(hotspot) != verdict and not hotspot.layered:
-                hotspot.reannotated_at, hotspot.reannotated_by_id = None, None
         self._hotspots.save_all(hotspots)
         return hotspots
 

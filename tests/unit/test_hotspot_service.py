@@ -7,7 +7,7 @@ import pytest
 from conftest import Factory, MemoryStorage
 from PIL import Image
 from pydantic import ValidationError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.models import Hotspot, Role
@@ -29,11 +29,8 @@ from app.schemas.hotspots import (
 )
 from app.services.hotspot_reader import hotspot_status
 from app.services.hotspots import (
-    BATCH_INTERRUPTED,
     HOTSPOT_BOX_SIZE,
-    HOTSPOT_THUMBNAIL_KEY,
     HotspotService,
-    fail_interrupted_batches,
 )
 from app.services.reannotation_read import full_name_of, metric_value
 
@@ -122,6 +119,8 @@ class TestFolders:
     def test_deleting_a_folder_deletes_its_hotspots_images(self, world: World) -> None:
         hotspot = world.hotspot()
         world.service.delete_folder(world.folder.id)
+        assert world.storage.deleted_prefixes == []  # not before the commit
+        world.session.commit()
         assert world.storage.deleted_prefixes == [f"hotspots/{hotspot.id}/"]
 
     def test_folders_of_other_organizations_are_invisible(self, world: World) -> None:
@@ -147,14 +146,6 @@ class TestListing:
         asc = world.service.list_hotspots(None, sort=HotspotSort.ENTROPY, order=SortOrder.ASC)
         assert [h.id for h in desc] == [high.id, low.id, unknown.id]
         assert [h.id for h in asc] == [low.id, high.id, unknown.id]
-
-    def test_missing_features_are_computed_from_the_thumbnail(self, world: World) -> None:
-        hotspot = world.hotspot(features=None)
-        buffer = io.BytesIO()
-        Image.new("RGB", (16, 16), "white").save(buffer, format="JPEG")
-        world.storage.objects[HOTSPOT_THUMBNAIL_KEY.format(hotspot_id=hotspot.id)] = buffer.getvalue()
-        [read] = world.service.list_hotspots(None)
-        assert read.features is not None and set(read.features) == set(ALL_FEATURES)
 
     def test_filter_by_status_and_tags(self, world: World) -> None:
         user = world.factory.account(Role.ADMIN)
@@ -185,6 +176,7 @@ class TestListing:
                 HotspotAgreement(
                     hotspot_id=agree.id,
                     kappa=0.9,
+                    ac1=0.9,
                     iou=0.1,
                     per_annotator={},
                     metric=AgreementMetric.KAPPA,
@@ -193,6 +185,7 @@ class TestListing:
                 HotspotAgreement(
                     hotspot_id=disagree.id,
                     kappa=0.9,
+                    ac1=0.9,
                     iou=0.2,
                     per_annotator={},
                     metric=AgreementMetric.IOU,
@@ -237,15 +230,15 @@ class TestUpdateAndDelete:
         assert (read.name, read.folder_id) == ("Renamed", other_folder.id)
 
     def test_annotators_cannot_rename_or_move(self, world: World) -> None:
-        hotspot = world.hotspot(layered=False)
+        hotspot = world.hotspot()
         other_folder = world.factory.folder(world.org, "Other")
         annotator = world.factory.account()
         for change in (HotspotUpdate(name="Renamed"), HotspotUpdate(folder_id=other_folder.id)):
             with pytest.raises(ForbiddenError):
                 world.service.update_hotspot(hotspot.id, change, annotator)
-        # Sending the current values along with the reannotation mark changes nothing, so it is allowed.
+        # Sending the current values changes nothing, so it is allowed.
         world.service.update_hotspot(
-            hotspot.id, HotspotUpdate(name=hotspot.name, folder_id=hotspot.folder_id, reannotated=True), annotator
+            hotspot.id, HotspotUpdate(name=hotspot.name, folder_id=hotspot.folder_id), annotator
         )
 
     def test_cannot_move_to_another_organization(self, world: World) -> None:
@@ -256,22 +249,6 @@ class TestUpdateAndDelete:
                 hotspot.id, HotspotUpdate(folder_id=foreign.id), world.factory.account(Role.ADMIN)
             )
 
-    def test_manual_reannotation_mark_on_legacy_hotspots(self, world: World) -> None:
-        user = world.factory.account()
-        hotspot = world.hotspot(layered=False)
-        read = world.service.update_hotspot(hotspot.id, HotspotUpdate(reannotated=True), user)
-        assert read.reannotated_at is not None and hotspot.reannotated_by_id == user.id
-        first_mark = hotspot.reannotated_at
-        world.service.update_hotspot(hotspot.id, HotspotUpdate(reannotated=True), world.factory.account())
-        assert hotspot.reannotated_at == first_mark and hotspot.reannotated_by_id == user.id
-        world.service.update_hotspot(hotspot.id, HotspotUpdate(reannotated=False), user)
-        assert (hotspot.reannotated_at, hotspot.reannotated_by_id) == (None, None)
-
-    def test_layered_hotspots_cannot_be_marked_by_hand(self, world: World) -> None:
-        hotspot = world.hotspot(layered=True)
-        with pytest.raises(InvalidInputError, match="in layers"):
-            world.service.update_hotspot(hotspot.id, HotspotUpdate(reannotated=True), world.factory.account())
-
     def test_empty_update_is_rejected(self) -> None:
         with pytest.raises(ValidationError):
             HotspotUpdate()
@@ -279,6 +256,7 @@ class TestUpdateAndDelete:
     def test_delete_removes_the_images(self, world: World) -> None:
         hotspot = world.hotspot()
         world.service.delete_hotspot(hotspot.id)
+        world.session.commit()
         assert world.storage.deleted_prefixes == [f"hotspots/{hotspot.id}/"]
         with pytest.raises(NotFoundError):
             world.service.get_hotspot(hotspot.id)
@@ -401,32 +379,24 @@ class TestBatches:
             world.service.get_batch(uuid.uuid4())
         world.service.run_batch(uuid.uuid4())  # nothing to do, no error
 
-    def test_interrupted_batches_are_failed_at_startup(
-        self, world: World, session_factory: sessionmaker[Session]
-    ) -> None:
+    def test_running_batches_are_listed_for_resuming_at_startup(self, world: World) -> None:
         slide = world.slide()
-        now = datetime(2026, 1, 1, 12, tzinfo=UTC)
-        for hours_ago, key in ((2, "stale"), (0.5, "fresh")):
+        ids = {}
+        for status in (HotspotBatchStatus.RUNNING, HotspotBatchStatus.DONE):
+            ids[status] = uuid.uuid4()
             world.session.add(
                 HotspotBatch(
-                    id=uuid.uuid4(),
+                    id=ids[status],
                     slide_id=slide.id,
                     slide_name="S",
                     folder_id=world.folder.id,
-                    name_prefix=key,
+                    name_prefix="p",
                     boxes=[[0, 0]],
-                    status=HotspotBatchStatus.RUNNING,
-                    created_at=now - timedelta(hours=hours_ago),
+                    status=status,
                 )
             )
-        world.session.commit()
-        fail_interrupted_batches(session_factory, now=now)
-        world.session.expire_all()
-        statuses = {b.name_prefix: (b.status, b.error_message) for b in world.session.query(HotspotBatch)}
-        assert statuses == {
-            "stale": (HotspotBatchStatus.FAILED, BATCH_INTERRUPTED),
-            "fresh": (HotspotBatchStatus.RUNNING, None),
-        }
+        world.session.flush()
+        assert HotspotRepository(world.session).list_running_batch_ids() == [ids[HotspotBatchStatus.RUNNING]]
 
 
 class TestReannotationRead:
@@ -436,7 +406,6 @@ class TestReannotationRead:
         assert full_name_of(account) == "Ada"
         account.profile.first_name = ""
         assert full_name_of(account) is None
-        assert full_name_of(factory.account(with_profile=False)) is None
 
     def test_metric_value_follows_the_metric(self) -> None:
         agreement = HotspotAgreement(kappa=0.3, ac1=0.5, iou=0.7, metric=AgreementMetric.KAPPA)

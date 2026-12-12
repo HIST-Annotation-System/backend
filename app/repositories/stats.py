@@ -8,7 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.models.account import Account, Role
 from app.models.cell_type import CellType
-from app.models.hotspot import AnnotationKind, AnnotationSource, Hotspot, HotspotAnnotation, HotspotFolder
+from app.models.hotspot import (
+    AnnotationKind,
+    AnnotationSource,
+    Hotspot,
+    HotspotAnnotation,
+    HotspotFolder,
+)
 from app.models.profile import AnnotatorProfile
 from app.models.slide import Slide, SlideStatus
 from app.models.tag import HotspotTag, Tag, TagDimension
@@ -218,13 +224,7 @@ class StatsRepository:
         """Day (in the database time zone) -> rows whose `column` timestamp falls on it, from `since` on, among
         those matching `where`."""
         day: ColumnElement[date] = func.date(column)
-        rows = self._session.execute(select(day, func.count()).where(column >= since, *where).group_by(day)).all()
-        return {_as_date(value): count for value, count in rows}
+        return dict(self._session.execute(select(day, func.count()).where(column >= since, *where).group_by(day)).all())
 
     def _count_by(self, statement: Any) -> dict[int, int]:
-        return {key: count for key, count in self._session.execute(statement).all()}
-
-
-def _as_date(value: date | str) -> date:
-    # PostgreSQL returns a date; SQLite (tests) returns its ISO text.
-    return value if isinstance(value, date) else date.fromisoformat(value)
+        return dict(self._session.execute(statement).all())

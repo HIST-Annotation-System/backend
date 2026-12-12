@@ -1,11 +1,10 @@
-from sqlalchemy import JSON, MetaData
+from sqlalchemy import MetaData
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase
 
-# JSONB on PostgreSQL, plain JSON elsewhere (SQLite in tests).
-JsonType = JSON().with_variant(JSONB(), "postgresql")
-# The same, but Python None is stored as SQL NULL rather than JSON 'null'.
-NullableJsonType = JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+JsonType = JSONB()
+# Python None is stored as SQL NULL rather than JSON 'null'.
+NullableJsonType = JSONB(none_as_null=True)
 
 
 class Base(DeclarativeBase):

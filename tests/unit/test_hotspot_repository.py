@@ -1,4 +1,4 @@
-"""How HotspotRepository commits: every save commits, and a failed one rolls back and re-raises."""
+"""HotspotRepository saves: a failed one re-raises and leaves the session usable."""
 
 import uuid
 
@@ -23,12 +23,6 @@ def folder_count(session: Session) -> int:
 
 
 class TestSave:
-    def test_commits(self, session: Session, factory: Factory) -> None:
-        organization = factory.organization()
-        folder = HotspotRepository(session).save(HotspotFolder(name="A", organization_id=organization.id))
-        session.rollback()
-        assert session.get(HotspotFolder, folder.id) is not None
-
     def test_failure_rolls_back_and_reraises(self, session: Session, factory: Factory) -> None:
         organization = factory.organization()
         repository = HotspotRepository(session)
@@ -51,13 +45,6 @@ class TestSave:
             )
         assert folder_count(session) == 1
 
-    def test_save_all_of_nothing_still_commits(self, session: Session, factory: Factory) -> None:
-        organization = factory.organization()
-        session.add(HotspotFolder(name="Pending", organization_id=organization.id))
-        HotspotRepository(session).save_all([])
-        session.rollback()
-        assert folder_count(session) == 1
-
 
 class TestSaveMerged:
     def annotation(self, hotspot_id: uuid.UUID) -> HotspotAnnotation:
@@ -65,28 +52,15 @@ class TestSaveMerged:
             id=uuid.uuid4(), hotspot_id=hotspot_id, kind=AnnotationKind.EXCLUDED, geometry=dict(GEOMETRY)
         )
 
-    def test_keeps_one_and_deletes_the_absorbed_in_one_commit(self, session: Session, factory: Factory) -> None:
+    def test_keeps_one_and_deletes_the_absorbed(self, session: Session, factory: Factory) -> None:
         hotspot = factory.hotspot(factory.folder(factory.organization()))
         repository = HotspotRepository(session)
         kept, absorbed = self.annotation(hotspot.id), self.annotation(hotspot.id)
         repository.save_all([kept, absorbed])
         kept.geometry = {**GEOMETRY, "coordinates": [[[0, 0], [20, 0], [20, 20], [0, 0]]]}
         assert repository.save_merged(kept, [absorbed]) is kept
-        session.rollback()
         assert [item.id for item in repository.list_annotations(hotspot.id)] == [kept.id]
         assert repository.get_annotation(kept.id).geometry["coordinates"][0][1] == [20, 0]  # type: ignore[union-attr]
-
-    def test_failure_rolls_back_and_reraises(self, session: Session, factory: Factory) -> None:
-        hotspot = factory.hotspot(factory.folder(factory.organization()))
-        repository = HotspotRepository(session)
-        kept, absorbed = self.annotation(hotspot.id), self.annotation(hotspot.id)
-        repository.save_all([kept, absorbed])
-        duplicate = self.annotation(hotspot.id)
-        duplicate.id = absorbed.id
-        session.expunge(absorbed)
-        with pytest.raises(IntegrityError):
-            repository.save_merged(duplicate, [])
-        assert {item.id for item in repository.list_annotations(hotspot.id)} == {kept.id, absorbed.id}
 
 
 def test_agreement_settings_of_a_missing_organization(session: Session) -> None:

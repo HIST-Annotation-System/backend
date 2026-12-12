@@ -3,6 +3,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -18,6 +19,7 @@ from app.services.slide_files import (
     extract_zip_safely,
     find_slide_entry,
     list_folder_members,
+    remove_partial_downloads,
 )
 from app.services.storage import StorageObject
 
@@ -253,15 +255,20 @@ class QueueingExecutor:
     """Collects submitted jobs; `run` executes them."""
 
     def __init__(self) -> None:
-        self.jobs: list[tuple[Callable[..., Any], tuple[Any, ...]]] = []
+        self.jobs: list[tuple[Future[Any], Callable[..., Any], tuple[Any, ...]]] = []
 
-    def submit(self, fn: Callable[..., Any], *args: Any) -> None:
-        self.jobs.append((fn, args))
+    def submit(self, fn: Callable[..., Any], *args: Any) -> Future[Any]:
+        future: Future[Any] = Future()
+        self.jobs.append((future, fn, args))
+        return future
 
     def run(self) -> None:
         jobs, self.jobs = self.jobs, []
-        for fn, args in jobs:
-            fn(*args)
+        for future, fn, args in jobs:
+            try:
+                future.set_result(fn(*args))
+            except Exception as exc:
+                future.set_exception(exc)
 
 
 class TestBackgroundDownload:
@@ -285,3 +292,15 @@ class TestBackgroundDownload:
         cache.files.download_in_background(slide, pool)  # type: ignore[arg-type]
         pool.run()
         assert cache.has(slide.id)
+
+
+def test_partial_downloads_are_removed_at_startup(cache: Cache) -> None:
+    kept = cache.cached(1)
+    partial = cache.root / f"{uuid.uuid4()}.tmp-abc"
+    partial.mkdir()
+    (partial / "s.svs").write_bytes(b"x")
+    archive = cache.root / f"{uuid.uuid4()}.tmp-def.zip"
+    archive.write_bytes(b"x")
+    remove_partial_downloads(cache.root)
+    assert not partial.exists() and not archive.exists()
+    assert cache.has(kept)

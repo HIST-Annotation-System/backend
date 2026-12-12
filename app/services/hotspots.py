@@ -1,25 +1,22 @@
 import logging
-import threading
 import uuid
-from collections import OrderedDict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePath
 
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.constants import NAME_MAX_LENGTH
+from app.core.lru_cache import LruCache
 from app.exceptions.errors import (
     AppError,
     ConflictError,
     ForbiddenError,
     InvalidInputError,
     NotFoundError,
-    StorageError,
 )
 from app.models.account import Account, Role
-from app.models.hotspot import Hotspot, HotspotBatch, HotspotBatchStatus, HotspotFeature, HotspotFolder
+from app.models.hotspot import Hotspot, HotspotBatch, HotspotBatchStatus, HotspotFolder
 from app.models.priority_weight import PriorityComponent
 from app.models.slide import Slide
 from app.repositories.hotspots import HotspotRepository
@@ -37,9 +34,9 @@ from app.schemas.hotspots import (
     HotspotUpdate,
     SortOrder,
 )
+from app.services import storage_keys
 from app.services.hotspot_features import compute_features
 from app.services.hotspot_images import (
-    EXTENSIONS,
     MEDIA_TYPES,
     THUMBNAIL_SIZE,
     EncodedImage,
@@ -55,9 +52,6 @@ from app.services.slides import SlideService, require_slide
 from app.services.storage import ObjectStorage
 
 # Outside "slides/": a hotspot keeps its images when its source slide is deleted.
-HOTSPOT_OBJECTS_PREFIX = "hotspots/{hotspot_id}/"
-HOTSPOT_IMAGE_KEY = HOTSPOT_OBJECTS_PREFIX + "image.{extension}"
-HOTSPOT_THUMBNAIL_KEY = HOTSPOT_OBJECTS_PREFIX + "thumbnail.jpg"
 # Side of every hotspot cut from a slide, in level-0 pixels (stored at full resolution).
 HOTSPOT_BOX_SIZE = 1024
 UPLOADED_IMAGE_DEFAULT_NAME = "Obraz"
@@ -67,19 +61,11 @@ HOTSPOT_NOT_FOUND = "Hotspot {hotspot_id} does not exist."
 BATCH_NOT_FOUND = "Hotspot batch {batch_id} does not exist."
 OTHER_ORGANIZATION_FOLDER = "The folder belongs to another organization."
 MANAGERS_ONLY = "Only administrators can rename or move a hotspot."
-# Renaming and moving hotspots is left to administrators; anyone may mark a hotspot reannotated.
-HOTSPOT_MANAGER_ROLES = (Role.ADMIN, Role.ORG_ADMIN)
-LAYERED_REANNOTATION = "This hotspot is reannotated in layers: it is fully reannotated once enough annotators agree."
 BOX_OUTSIDE_SLIDE = "The box at ({x}, {y}) does not lie wholly inside the slide."
 BATCH_FAILED = "Unexpected error while cutting out the hotspots."
-BATCH_INTERRUPTED = "Cutting out the hotspots was interrupted; select the remaining boxes again."
-# Batches run in-process, so one still running long after it started belongs to a crashed process.
-# Every teammate runs an API against the same database: only batches far older than any real one are failed.
-BATCH_STALE_AFTER = timedelta(hours=1)
 # Box descriptors kept per (slide, x, y): a grid drag asks for the same boxes again and again.
 BOX_FEATURES_CACHE_SIZE = 20_000
-_box_features_cache: OrderedDict[tuple[uuid.UUID, int, int], dict[str, float]] = OrderedDict()
-_box_features_lock = threading.Lock()
+type BoxFeaturesCache = LruCache[tuple[uuid.UUID, int, int], dict[str, float]]
 # Failed batches stay listed this long, so the user can see what went wrong.
 FAILED_BATCH_LISTED_FOR = timedelta(hours=24)
 
@@ -146,19 +132,6 @@ def _sort_key(
     return lambda hotspot: (hotspot.features or {}).get(sort.value)
 
 
-def fail_interrupted_batches(session_factory: sessionmaker[Session], now: datetime | None = None) -> None:
-    """Fails batches left running by a crashed process (see `BATCH_STALE_AFTER`)."""
-    cutoff = (now or datetime.now(UTC)) - BATCH_STALE_AFTER
-    with session_factory() as session:
-        hotspots = HotspotRepository(session)
-        interrupted = hotspots.list_running_batches(created_before=cutoff)
-        for batch in interrupted:
-            batch.status, batch.error_message = HotspotBatchStatus.FAILED, BATCH_INTERRUPTED
-        hotspots.save_all(interrupted)
-    if interrupted:
-        logger.warning("Marked %d interrupted hotspot batch(es) as failed", len(interrupted))
-
-
 class HotspotService:
     """The hotspot catalog: folders of square slide snapshots, the snapshot images themselves, and the
     batches that cut them out of slides in the background."""
@@ -170,7 +143,9 @@ class HotspotService:
         slide_service: SlideService,
         storage: ObjectStorage,
         priority_weights: PriorityWeightRepository,
+        box_features: BoxFeaturesCache | None = None,
     ) -> None:
+        self._box_features = LruCache(BOX_FEATURES_CACHE_SIZE) if box_features is None else box_features
         self._hotspots = hotspots
         self._slides = slides
         self._slide_service = slide_service
@@ -197,8 +172,12 @@ class HotspotService:
         folder = self._require_folder(folder_id)
         hotspot_ids = [hotspot.id for hotspot in self._hotspots.list_hotspots(folder_id)]
         self._hotspots.delete(folder)
-        for hotspot_id in hotspot_ids:
-            self._storage.delete_prefix(HOTSPOT_OBJECTS_PREFIX.format(hotspot_id=hotspot_id))
+
+        def delete_images() -> None:
+            for hotspot_id in hotspot_ids:
+                self._storage.delete_prefix(storage_keys.hotspot_prefix(hotspot_id))
+
+        self._hotspots.after_commit(delete_images)
 
     def list_hotspots(
         self,
@@ -220,7 +199,6 @@ class HotspotService:
             if (status is None or hotspot_status(hotspot) == status)
             and set(tag_ids) <= {link.tag_id for link in hotspot.tag_links}
         ]
-        self._fill_missing_features(hotspots)
         if sort != HotspotSort.CREATED_AT:
             key = _sort_key(sort, hotspots, self._priority_weights.as_dict())
             known = [hotspot for hotspot in hotspots if key(hotspot) is not None]
@@ -246,17 +224,11 @@ class HotspotService:
         for x, y in dict.fromkeys(data.boxes):
             _require_box_inside(slide, x, y)
             key = (slide.id, x, y)
-            with _box_features_lock:
-                features = _box_features_cache.get(key)
-                if features is not None:
-                    _box_features_cache.move_to_end(key)
+            features = self._box_features.get(key)
             if features is None:
                 square = self._slide_service.read_square(slide.id, x, y, HOTSPOT_BOX_SIZE, THUMBNAIL_SIZE)
                 features = compute_features(render_thumbnail(square))
-                with _box_features_lock:
-                    _box_features_cache[key] = features
-                    while len(_box_features_cache) > BOX_FEATURES_CACHE_SIZE:
-                        _box_features_cache.popitem(last=False)
+                self._box_features.put(key, features)
             results.append(BoxFeatures(x=x, y=y, features=features))
         return results
 
@@ -300,7 +272,8 @@ class HotspotService:
             for x, y in batch.boxes[batch.done :]:
                 self._capture(slide, batch.folder_id, f"{batch.name_prefix} ({x}, {y})"[:NAME_MAX_LENGTH], x, y)
                 batch.done += 1
-                self._hotspots.save(batch)
+                # Each box on its own, so an interrupted batch resumes after the last one cut out.
+                self._hotspots.commit()
             batch.status = HotspotBatchStatus.DONE
         except AppError as exc:
             logger.warning("Hotspot batch %s failed: %s", batch_id, exc.message)
@@ -309,7 +282,7 @@ class HotspotService:
             logger.exception("Unexpected error in hotspot batch %s", batch_id)
             batch.status, batch.error_message = HotspotBatchStatus.FAILED, BATCH_FAILED
         try:
-            self._hotspots.save(batch)
+            self._hotspots.commit()
         except Exception:
             # E.g. its slide or folder was deleted meanwhile, taking the batch with it.
             logger.warning("Could not record the end of hotspot batch %s", batch_id, exc_info=True)
@@ -336,7 +309,7 @@ class HotspotService:
         hotspot = require_hotspot(self._hotspots, hotspot_id)
         renames = data.name is not None and data.name != hotspot.name
         moves = data.folder_id is not None and data.folder_id != hotspot.folder_id
-        if (renames or moves) and user.role not in HOTSPOT_MANAGER_ROLES:
+        if (renames or moves) and user.role not in (Role.ADMIN, Role.ORG_ADMIN):
             raise ForbiddenError(MANAGERS_ONLY)
         if data.folder_id is not None and data.folder_id != hotspot.folder_id:
             target = self._require_folder(data.folder_id)
@@ -345,45 +318,21 @@ class HotspotService:
             hotspot.folder_id = data.folder_id
         if data.name is not None:
             hotspot.name = data.name
-        if data.reannotated is not None and hotspot.layered:
-            raise InvalidInputError(LAYERED_REANNOTATION)
-        if data.reannotated is False:
-            hotspot.reannotated_at, hotspot.reannotated_by_id = None, None
-        elif data.reannotated and hotspot.reannotated_at is None:
-            hotspot.reannotated_at, hotspot.reannotated_by_id = datetime.now(UTC), user.id
         return read_hotspot(self._hotspots.save(hotspot), user)
 
     def delete_hotspot(self, hotspot_id: uuid.UUID) -> None:
         self._hotspots.delete(require_hotspot(self._hotspots, hotspot_id))
-        self._storage.delete_prefix(HOTSPOT_OBJECTS_PREFIX.format(hotspot_id=hotspot_id))
+        self._hotspots.after_commit(lambda: self._storage.delete_prefix(storage_keys.hotspot_prefix(hotspot_id)))
 
     def get_image(self, hotspot_id: uuid.UUID) -> tuple[bytes, str]:
         """The image bytes and their media type."""
         hotspot = require_hotspot(self._hotspots, hotspot_id)
-        key = HOTSPOT_IMAGE_KEY.format(hotspot_id=hotspot_id, extension=EXTENSIONS[hotspot.image_type])
+        key = storage_keys.hotspot_image(hotspot_id, hotspot.image_type)
         return self._storage.get_bytes(key), MEDIA_TYPES[hotspot.image_type]
 
     def get_thumbnail(self, hotspot_id: uuid.UUID) -> bytes:
         require_hotspot(self._hotspots, hotspot_id)
-        return self._storage.get_bytes(HOTSPOT_THUMBNAIL_KEY.format(hotspot_id=hotspot_id))
-
-    def _fill_missing_features(self, hotspots: list[Hotspot]) -> None:
-        """Compute the features of hotspots stored before they existed (or before a feature was added)."""
-        expected = set(HotspotFeature)
-        changed = []
-        for hotspot in hotspots:
-            if hotspot.features is not None and expected <= hotspot.features.keys():
-                continue
-            try:
-                thumbnail = self._storage.get_bytes(HOTSPOT_THUMBNAIL_KEY.format(hotspot_id=hotspot.id))
-                hotspot.features = compute_features(thumbnail)
-            except (StorageError, OSError, ValueError):
-                # An unreadable thumbnail only leaves this hotspot unsorted; it is retried on the next listing.
-                logger.warning("Could not compute features of hotspot %s", hotspot.id, exc_info=True)
-                continue
-            changed.append(hotspot)
-        if changed:
-            self._hotspots.save_all(changed)
+        return self._storage.get_bytes(storage_keys.hotspot_thumbnail(hotspot_id))
 
     def _capture(self, slide: Slide, folder_id: uuid.UUID, name: str, x: int, y: int) -> HotspotRead:
         """A full-resolution `HOTSPOT_BOX_SIZE` square of the slide becomes a hotspot."""
@@ -405,13 +354,13 @@ class HotspotService:
         """Upload the images, then save the row (dropping the images again if that fails)."""
         hotspot.image_width, hotspot.image_height, hotspot.image_type = image.width, image.height, image.image_type
         hotspot.features = compute_features(image.thumbnail)
-        image_key = HOTSPOT_IMAGE_KEY.format(hotspot_id=hotspot.id, extension=EXTENSIONS[image.image_type])
+        image_key = storage_keys.hotspot_image(hotspot.id, image.image_type)
         self._storage.put_bytes(image_key, image.data, MEDIA_TYPES[image.image_type])
-        self._storage.put_bytes(HOTSPOT_THUMBNAIL_KEY.format(hotspot_id=hotspot.id), image.thumbnail, MEDIA_TYPE_JPEG)
+        self._storage.put_bytes(storage_keys.hotspot_thumbnail(hotspot.id), image.thumbnail, MEDIA_TYPE_JPEG)
         try:
             return read_hotspot(self._hotspots.save(hotspot), None)
         except Exception:
-            self._storage.delete_prefix(HOTSPOT_OBJECTS_PREFIX.format(hotspot_id=hotspot.id))
+            self._storage.delete_prefix(storage_keys.hotspot_prefix(hotspot.id))
             raise
 
     def _batch_read(self, batch: HotspotBatch) -> HotspotBatchRead:
@@ -436,12 +385,6 @@ class HotspotService:
             hotspot_count=hotspot_count,
             created_at=folder.created_at,
         )
-
-    def request_confidence_rescore(self, folder_id: uuid.UUID) -> int:
-        """Sends the folder's segmented hotspots to the model again, only for its confidence in their cells (see
-        app.services.segmentation); returns how many. Their cells, and the annotators' work, are left alone."""
-        self._require_folder(folder_id)
-        return self._hotspots.request_rescores(folder_id)
 
     def _require_folder(self, folder_id: uuid.UUID) -> HotspotFolder:
         folder = self._hotspots.get_folder(folder_id)

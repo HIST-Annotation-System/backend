@@ -8,7 +8,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import Callable
-from concurrent.futures import Executor
+from concurrent.futures import Executor, Future
 from pathlib import Path, PurePosixPath
 
 from app.exceptions.errors import AppError, InsufficientStorageError, InvalidInputError, StorageError
@@ -37,25 +37,36 @@ UNSAFE_ARCHIVE_ENTRY = "Archive entry '{name}' has an unsafe path."
 
 
 class SlideDownloadLocks:
-    """One lock per slide, so concurrent requests for a slide not cached yet download it only once; plus which
-    background downloads are under way, why the last one of each slide failed, and the disk space each running
-    download has claimed.
+    """One lock per slide, so concurrent requests for a slide not cached yet download it only once; the background
+    downloads under way (or done, until a request sees how they ended); and the disk space each running download has
+    claimed.
 
     Process-wide (built in the lifespan); locks are tiny and slides few, so they are never dropped.
     """
 
     def __init__(self) -> None:
         self._locks: dict[uuid.UUID, threading.Lock] = {}
-        self._background: set[uuid.UUID] = set()
-        self._failures: dict[uuid.UUID, AppError] = {}
         self._reserved: dict[uuid.UUID, int] = {}
         self._guard = threading.Lock()
+        self._background: dict[uuid.UUID, Future[Path]] = {}
         # Held while a download decides whether it fits, so two downloads never count the same free space.
         self.room = threading.Lock()
 
     def get(self, slide_id: uuid.UUID) -> threading.Lock:
         with self._guard:
             return self._locks.setdefault(slide_id, threading.Lock())
+
+    def background(self, slide_id: uuid.UUID, start: Callable[[], Future[Path]]) -> BaseException | None:
+        """Starts a download with `start` unless one of the slide is under way; returns, once, why the last one
+        failed (and starts none then)."""
+        with self._guard:
+            download = self._background.get(slide_id)
+            if download is None:
+                self._background[slide_id] = start()
+            elif download.done():
+                del self._background[slide_id]
+                return download.exception()
+            return None
 
     def reserve(self, slide_id: uuid.UUID, size: int) -> None:
         with self._guard:
@@ -70,24 +81,6 @@ class SlideDownloadLocks:
         with self._guard:
             return sum(self._reserved.values())
 
-    def start_background(self, slide_id: uuid.UUID) -> bool:
-        """False when a background download of the slide is already queued or running."""
-        with self._guard:
-            if slide_id in self._background:
-                return False
-            self._background.add(slide_id)
-            return True
-
-    def finish_background(self, slide_id: uuid.UUID, failure: AppError | None) -> None:
-        with self._guard:
-            self._background.discard(slide_id)
-            if failure is not None:
-                self._failures[slide_id] = failure
-
-    def take_failure(self, slide_id: uuid.UUID) -> AppError | None:
-        with self._guard:
-            return self._failures.pop(slide_id, None)
-
 
 class SlideFileService:
     """The slide cache. Its disk is bounded, so the least recently used slides are deleted to make room."""
@@ -97,7 +90,7 @@ class SlideFileService:
         storage: ObjectStorage,
         cache_dir: Path,
         locks: SlideDownloadLocks,
-        forget: Callable[[uuid.UUID], None] = lambda slide_id: None,
+        forget: Callable[[uuid.UUID], None],
     ) -> None:
         self._storage = storage
         self._cache_dir = cache_dir
@@ -123,23 +116,12 @@ class SlideFileService:
 
     def download_in_background(self, slide: Slide, pool: Executor) -> None:
         """Starts copying the slide to the cache unless that is under way; raises, once, why the last attempt failed."""
-        failure = self._locks.take_failure(slide.id)
-        if failure is not None:
+        failure = self._locks.background(slide.id, lambda: pool.submit(self.materialize, slide.id, slide.storage_key))
+        if isinstance(failure, AppError):
             raise failure
-        if self._locks.start_background(slide.id):
-            pool.submit(self._background_download, slide.id, slide.storage_key)
-
-    def _background_download(self, slide_id: uuid.UUID, storage_key: str) -> None:
-        failure: AppError | None = None
-        try:
-            self.materialize(slide_id, storage_key)
-        except AppError as exc:
-            logger.warning("Slide %s could not be cached: %s", slide_id, exc.message)
-            failure = exc
-        except Exception:
-            logger.exception("Unexpected error while caching slide %s", slide_id)
-            failure = StorageError(DOWNLOAD_FAILED)
-        self._locks.finish_background(slide_id, failure)
+        if failure is not None:
+            logger.error("Slide %s could not be cached", slide.id, exc_info=failure)
+            raise StorageError(DOWNLOAD_FAILED)
 
     def materialize(
         self, slide_id: uuid.UUID, storage_key: str, on_progress: Callable[[int], None] | None = None
@@ -243,6 +225,17 @@ class SlideFileService:
     def purge(self, slide_id: uuid.UUID) -> None:
         """Removes the slide's local cache directory, if any (called when the slide itself is deleted)."""
         shutil.rmtree(self._cache_dir / str(slide_id), ignore_errors=True)
+
+
+def remove_partial_downloads(cache_dir: Path) -> None:
+    """At startup: removes what downloads cut short by a stopped process left behind (`<id>.tmp-...`)."""
+    if cache_dir.is_dir():
+        for path in cache_dir.iterdir():
+            if ".tmp-" in path.name:
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink(missing_ok=True)
 
 
 def _is_slide_id(name: str) -> bool:

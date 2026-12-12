@@ -4,7 +4,6 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.core.constants import PASSWORD_MIN_LENGTH
 from app.models.account import Role
-from app.schemas.category import CategoryResponse
 from app.schemas.organizations import OrganizationRef
 
 # Whitespace counts: a password is taken as typed.
@@ -24,14 +23,12 @@ class ProfileSetup(BaseModel):
     new_password: Password
     first_name: str
     last_name: str
-    category_ids: list[int] = []
 
 
 class ProfileUpdate(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     can_upload: bool | None = None
-    category_ids: list[int] | None = None
     password: Password | None = None
     # Administrators only: role, and (system admin only) the organization.
     role: Role | None = None
@@ -43,7 +40,6 @@ class AnnotatorProfileResponse(BaseModel):
     first_name: str
     last_name: str
     can_upload: bool
-    categories: list[CategoryResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -54,6 +50,6 @@ class AccountResponse(BaseModel):
     role: Role
     is_first_login: bool
     organization: OrganizationRef | None = None
-    profile: AnnotatorProfileResponse | None = None
+    profile: AnnotatorProfileResponse
 
     model_config = ConfigDict(from_attributes=True)

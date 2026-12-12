@@ -1,9 +1,10 @@
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import AnyUrl, BeforeValidator, PostgresDsn, computed_field
-from pydantic_core import MultiHostUrl
+from pydantic import AnyUrl, BeforeValidator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
 
 
 def parse_cors(v: Any) -> list[str] | str:
@@ -16,8 +17,6 @@ def parse_cors(v: Any) -> list[str] | str:
 
 class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
-    PROJECT_NAME: str = "Backend API"
-    API_V1_STR: str = "/api/v1"
     LOG_LEVEL: str = "INFO"
     BACKEND_CORS_ORIGINS: Annotated[list[AnyUrl] | str, BeforeValidator(parse_cors)] = []
     BUCKET_ENDPOINT: str
@@ -49,25 +48,23 @@ class Settings(BaseSettings):
     # True wherever the site is served over HTTPS (prod): the browser then sends the auth cookies over HTTPS only.
     COOKIE_SECURE: bool = False
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
-    # The administrator account created by scripts/create_admin.py on first start.
-    ADMIN_USERNAME: str
-    ADMIN_PASSWORD: str
     # The commit the image was built from (deploy.yml); the deploy's smoke test checks it is the one serving.
     GIT_SHA: str = "unknown"
 
     model_config = SettingsConfigDict(env_file=".env.local", env_file_encoding="utf-8", extra="ignore")
 
-    @computed_field  # type: ignore[prop-decorator]
     @property
-    def DATABASE_URL(self) -> PostgresDsn:
-        return MultiHostUrl.build(  # type: ignore[return-value]
-            scheme="postgresql+psycopg",
+    def DATABASE_URL(self) -> URL:
+        return URL.create(
+            "postgresql+psycopg",
             username=self.POSTGRES_USER,
             password=self.POSTGRES_PASSWORD,
             host=self.POSTGRES_SERVER,
             port=self.POSTGRES_PORT,
-            path=self.POSTGRES_DB,
+            database=self.POSTGRES_DB,
         )
 
 
-settings = Settings()
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,20 +1,24 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from conftest import Factory, MemoryStorage
+from conftest import Factory, MemoryStorage, make_settings
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.dependencies.services import get_viewable_slide
 from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError, SlidePreparingError
-from app.models import Hotspot, Role
+from app.models import Account, Hotspot, Role
 from app.models.hotspot import HotspotImageType, SegmentationStatus
 from app.models.slide import Slide, SlideStatus
 from app.repositories.slides import SlideRepository
 from app.schemas.slides import slide_version
+from app.services.auth import AuthService
 from app.services.segmentation import SEGMENTATION_RESEND_AFTER, SegmentationDispatcher
+from app.services.slide_images import OpenedSlide, SlideHandleCache, SlideImages
 from app.services.slide_upload import SlideUploadService
-from app.services.slides import OpenedSlide, SlideHandleCache, SlideService
+from app.services.slides import SlideService
 
 
 def opened() -> OpenedSlide:
@@ -97,7 +101,7 @@ class SlideWorld:
         self.files = FakeFiles()
         self.handles = SlideHandleCache()
         self.repo = SlideRepository(session)
-        self.service = SlideService(self.repo, self.storage, self.files, self.handles)  # type: ignore[arg-type]
+        self.service = SlideService(self.repo, self.storage, SlideImages(self.files, self.handles))  # type: ignore[arg-type]
         self.uploads = SlideUploadService(self.repo, self.storage)  # type: ignore[arg-type]
 
     def slide(self, **fields: Any) -> Slide:
@@ -147,6 +151,8 @@ class TestRenameAndDelete:
         slide = sw.slide()
         sw.handles.put(slide.id, opened())
         sw.service.delete_slide(slide.id, sw.admin)
+        assert sw.files.purged == []  # not before the commit
+        sw.session.commit()
         assert sw.files.purged == [slide.id]
         assert sw.handles.get(slide.id) is None
         assert sw.storage.deleted_prefixes == [f"slides/{slide.id}/"]
@@ -156,16 +162,19 @@ class TestRenameAndDelete:
     def test_delete_of_an_unfinished_upload_aborts_it(self, sw: SlideWorld) -> None:
         slide = sw.slide(status=SlideStatus.UPLOADING)
         sw.service.delete_slide(slide.id, sw.admin)
+        sw.session.commit()
         assert sw.storage.aborted == [slide.storage_key]
 
     def test_delete_of_an_imported_file_removes_it(self, sw: SlideWorld) -> None:
         slide = sw.slide(storage_key="imports/case.svs")
         sw.service.delete_slide(slide.id, sw.admin)
+        sw.session.commit()
         assert sw.storage.deleted_objects == ["imports/case.svs"]
 
     def test_delete_of_an_imported_folder_removes_the_folder(self, sw: SlideWorld) -> None:
         slide = sw.slide(storage_key="imports/mrxs/")
         sw.service.delete_slide(slide.id, sw.admin)
+        sw.session.commit()
         assert sw.storage.deleted_prefixes[-1] == "imports/mrxs/"
 
     def test_other_organizations_slides_are_invisible(self, sw: SlideWorld, factory: Factory) -> None:
@@ -173,8 +182,7 @@ class TestRenameAndDelete:
         other = SlideService(
             SlideRepository(sw.session, factory.organization().id),
             sw.storage,
-            sw.files,
-            sw.handles,  # type: ignore[arg-type]
+            SlideImages(sw.files, sw.handles),  # type: ignore[arg-type]
         )
         assert other.list_slides() == []
         with pytest.raises(NotFoundError):
@@ -222,33 +230,33 @@ class TestGlobalSlides:
 
 
 class TestUncachedSlide:
-    def service(self, sw: SlideWorld) -> SlideService:
-        return SlideService(sw.repo, sw.storage, sw.files, sw.handles, download_pool=object())  # type: ignore[arg-type]
+    def images(self, sw: SlideWorld) -> SlideImages:
+        return SlideImages(sw.files, sw.handles, download_pool=object())  # type: ignore[arg-type]
 
     def test_a_request_starts_the_download_instead_of_waiting(self, sw: SlideWorld) -> None:
         slide = sw.slide()
         with pytest.raises(SlidePreparingError) as error:
-            self.service(sw).get_dzi(slide.id)
+            self.images(sw).dzi(slide)
         assert error.value.status_code == 503 and error.value.code == "slide_preparing"
         assert sw.files.background == [slide.id]
 
     def test_an_open_slide_needs_no_download_and_counts_as_used(self, sw: SlideWorld) -> None:
         slide = sw.slide()
         sw.handles.put(slide.id, opened())
-        assert self.service(sw)._open(slide.id) is sw.handles.get(slide.id)
+        assert self.images(sw).open(slide) is sw.handles.get(slide.id)
         assert sw.files.background == []
         assert sw.files.touched == [slide.id]
 
     def test_a_slide_that_is_not_ready_is_still_a_conflict(self, sw: SlideWorld) -> None:
         slide = sw.slide(status=SlideStatus.PROCESSING)
         with pytest.raises(ConflictError):
-            self.service(sw).get_dzi(slide.id)
+            sw.service.read_square(slide.id, 0, 0, 1, 1)
         assert sw.files.background == []
 
 
 class TestUploads:
     def test_start_creates_an_uploading_slide_with_a_safe_key(self, sw: SlideWorld) -> None:
-        started = sw.uploads.start_upload(r"C:\scans\Case #1 (HE).SVS", 7, 100, organization_id=sw.org.id)
+        started = sw.uploads.start_upload(r"C:\scans\Case #1 (HE).SVS", sw.admin.id, 100, organization_id=sw.org.id)
         slide = sw.repo.get(started.slide_id)
         assert slide is not None
         assert slide.status == SlideStatus.UPLOADING
@@ -327,7 +335,9 @@ class TestUploads:
 
 class TestImportFromStorage:
     def test_import_a_single_file(self, sw: SlideWorld) -> None:
-        slide_id, created = sw.uploads.import_from_storage("imports/Case 2.ndpi", 1, organization_id=sw.org.id)
+        slide_id, created = sw.uploads.import_from_storage(
+            "imports/Case 2.ndpi", sw.admin.id, organization_id=sw.org.id
+        )
         slide = sw.repo.get(slide_id)
         assert created and slide is not None
         assert (slide.name, slide.status, slide.file_size_bytes) == ("Case 2", SlideStatus.PROCESSING, 1234)
@@ -400,3 +410,40 @@ class TestSegmentationDispatcher:
         # Only the two that never went out are sent again right away.
         assert healthy.dispatch_once(now + timedelta(seconds=5)) == 2
         assert {item[0] for item in resent}.isdisjoint({published[0][0]})
+
+
+class TestViewableSlide:
+    """Image requests read the slide in a session of their own, then render with no connection held."""
+
+    def view(self, sw: SlideWorld, session_factory: sessionmaker[Session], account: Account, slide: Slide) -> Slide:
+        settings = make_settings()
+        resources = SimpleNamespace(settings=settings, session_factory=session_factory)
+        token = AuthService(settings, None, None).create_access_token(account.id, account.role.value)  # type: ignore[arg-type]
+        return get_viewable_slide(slide.id, token, resources)  # type: ignore[arg-type]
+
+    def test_a_member_views_a_ready_slide_of_their_organization(
+        self, sw: SlideWorld, session_factory: sessionmaker[Session]
+    ) -> None:
+        slide = sw.slide()
+        viewed = self.view(sw, session_factory, sw.admin, slide)
+        assert viewed.id == slide.id and viewed.storage_key == slide.storage_key
+
+    def test_another_organizations_slide_is_not_found(
+        self, sw: SlideWorld, session_factory: sessionmaker[Session], factory: Factory
+    ) -> None:
+        outsider = factory.account(Role.ANNOTATOR, factory.organization())
+        sw.session.commit()
+        with pytest.raises(NotFoundError):
+            self.view(sw, session_factory, outsider, sw.slide())
+
+    def test_a_slide_not_ready_is_a_conflict(self, sw: SlideWorld, session_factory: sessionmaker[Session]) -> None:
+        with pytest.raises(ConflictError):
+            self.view(sw, session_factory, sw.admin, sw.slide(status=SlideStatus.PROCESSING))
+
+    def test_an_account_on_its_temporary_password_is_refused(
+        self, sw: SlideWorld, session_factory: sessionmaker[Session]
+    ) -> None:
+        sw.admin.is_first_login = True
+        sw.session.commit()
+        with pytest.raises(ForbiddenError):
+            self.view(sw, session_factory, sw.admin, sw.slide())

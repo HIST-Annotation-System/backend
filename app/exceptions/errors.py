@@ -20,6 +20,11 @@ class AppError(Exception):
         self.code = code
 
 
+class UnauthorizedError(AppError):
+    status_code = status.HTTP_401_UNAUTHORIZED
+    headers = {"WWW-Authenticate": "Bearer"}
+
+
 class NotFoundError(AppError):
     status_code = status.HTTP_404_NOT_FOUND
 

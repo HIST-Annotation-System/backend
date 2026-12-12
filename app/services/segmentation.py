@@ -4,9 +4,7 @@ Nothing here runs in a request. A new hotspot is simply saved as `pending`, and 
 has segmentation enabled sends pending hotspots to the worker. So a missing worker, or a broker that is down, can
 never slow down or fail an upload: hotspots wait, and go out once the worker stack is back.
 
-The model also reports how sure it is of each cell, and every segmented hotspot keeps the means. A hotspot segmented
-before that has none until someone asks for its folder to be rescored: its image then goes to the model once more,
-and only the two means change, never its cells.
+The model also reports how sure it is of each cell, and every segmented hotspot keeps the means.
 
 Nothing checks the contract below across the two repositories: a change here must be made in
 `ml-worker/segmentation/contract.py` too, and `SCHEMA_VERSION` raised when the format changes.
@@ -15,8 +13,8 @@ Nothing checks the contract below across the two repositories: a change here mus
 import logging
 import threading
 import uuid
-from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
@@ -28,47 +26,39 @@ from app.models.hotspot import (
     AnnotationSource,
     Hotspot,
     HotspotAnnotation,
-    HotspotImageType,
     SegmentationStatus,
 )
 from app.repositories.cell_types import CellTypeRepository
 from app.repositories.hotspots import HotspotRepository
 from app.schemas.annotations import PolygonGeometry
+from app.services import storage_keys
 from app.services.annotations import fit_to_bounds
-from app.services.hotspot_images import EXTENSIONS
-from app.services.hotspots import HOTSPOT_IMAGE_KEY, HOTSPOT_OBJECTS_PREFIX
 from app.services.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 2
 JOBS_QUEUE = "segmentation-jobs"
-RESULTS_QUEUE = "segmentation-results"
 TASK_RUN = "segmentation.run"
 TASK_SAVE_RESULT = "segmentation.save_result"
 STATUS_DONE = "done"
 STATUS_FAILED = "failed"
 
-# Every stack sees the same database, so a claimed hotspot is left alone this long. A job also expires after this
-# long, so while a worker is down each hotspot has at most one live job per stack, not one per resend.
+# A sent hotspot is sent again after this long if no result came (the job was lost). A job also expires after this
+# long, so while a worker is down each hotspot has at most one live job, not one per resend.
 SEGMENTATION_RESEND_AFTER = timedelta(minutes=30)
 DISPATCH_INTERVAL_SECONDS = 5.0
 # How long to leave a broker or database alone after a failure.
 DISPATCH_RETRY_SECONDS = 30.0
 DISPATCH_BATCH_SIZE = 20
-# Rescores waiting at once. A job expires after SEGMENTATION_RESEND_AFTER, so the queue stays short enough for the
-# worker to reach every one in time (at ~15 s an image, 10 take under 3 minutes), and new hotspots never wait long.
-RESCORES_IN_FLIGHT = 10
 
 RESULT_UNREADABLE = "The model's result could not be read."
 UNSUPPORTED_SCHEMA = "The backend does not support result format {schema_version}; update the backend or ml-worker."
-NO_CONFIDENCE = "The model reported no confidence for this hotspot's cells."
-OTHER_MODEL = "The model's cells on this hotspot come from {versions}; the rescore came from {version}."
 
-# Called as publish(hotspot, image key, microns per pixel or None), and with `rescore=True` for a rescore, so a
-# publisher that never rescores needs no such parameter.
-type PublishJob = Callable[..., None]
-type Claim = Callable[[HotspotRepository], Sequence[tuple[uuid.UUID, HotspotImageType, float | None]]]
+
+class PublishJob(Protocol):
+    def __call__(self, hotspot_id: uuid.UUID, image_key: str, mpp: float | None) -> None:
+        """Sends the job of segmenting the hotspot's image (`mpp`: microns per pixel, if known)."""
 
 
 class Cell(BaseModel):
@@ -76,7 +66,6 @@ class Cell(BaseModel):
     ring: list[tuple[float, float]]
     # The model's name for the cell's type; null when it gave none.
     cell_type: str | None
-    # Added without raising SCHEMA_VERSION: optional both ways, so either side may be updated first.
     # How sure the model is of the outline (mean cell probability of its pixels), 0..1.
     outline_confidence: float | None = None
     # How sure it is of the type (that type's mean probability over its pixels), 0..1; null without a type.
@@ -96,7 +85,6 @@ class SegmentationResult(BaseModel):
 
 class SegmentationDispatcher:
     """Sends pending hotspots to the worker: new ones, and those whose job got lost (see `SEGMENTATION_RESEND_AFTER`).
-    Room left goes to rescores, a few at a time (see `RESCORES_IN_FLIGHT`).
 
     A hotspot only counts as sent once its job is published, so one that could not be sent just waits for later.
     """
@@ -117,43 +105,18 @@ class SegmentationDispatcher:
     def dispatch_once(self, now: datetime | None = None) -> int:
         """Sends one batch; returns how many went out, and raises if any could not be sent."""
         moment = now or datetime.now(UTC)
-        cutoff = moment - SEGMENTATION_RESEND_AFTER
-        sent = self._dispatch(
-            lambda hotspots: hotspots.claim_pending_segmentations(cutoff, DISPATCH_BATCH_SIZE),
-            lambda hotspots, ids: hotspots.mark_segmentations_requested(ids, moment),
-            rescore=False,
-        )
-        if sent < DISPATCH_BATCH_SIZE:
-
-            def claim_rescores(
-                hotspots: HotspotRepository,
-            ) -> Sequence[tuple[uuid.UUID, HotspotImageType, float | None]]:
-                room = min(DISPATCH_BATCH_SIZE - sent, RESCORES_IN_FLIGHT - hotspots.count_rescores_in_flight(cutoff))
-                return hotspots.claim_rescores(cutoff, room) if room > 0 else []
-
-            sent += self._dispatch(
-                claim_rescores,
-                lambda hotspots, ids: hotspots.mark_rescores_requested(ids, moment),
-                rescore=True,
-            )
-        return sent
-
-    def _dispatch(self, claim: Claim, mark: Callable[[HotspotRepository, list[uuid.UUID]], None], rescore: bool) -> int:
         with self._session_factory() as session:
             hotspots = HotspotRepository(session)
-            # The claim locks the rows, so another stack skips them instead of sending them twice.
-            claimed = claim(hotspots)
+            claimed = hotspots.claim_pending_segmentations(moment - SEGMENTATION_RESEND_AFTER, DISPATCH_BATCH_SIZE)
             sent: list[uuid.UUID] = []
             try:
                 for hotspot_id, image_type, mpp in claimed:
-                    key = HOTSPOT_IMAGE_KEY.format(hotspot_id=hotspot_id, extension=EXTENSIONS[image_type])
-                    if rescore:
-                        self._publish(hotspot_id, key, mpp, rescore=True)
-                    else:
-                        self._publish(hotspot_id, key, mpp)
+                    self._publish(hotspot_id, storage_keys.hotspot_image(hotspot_id, image_type), mpp)
                     sent.append(hotspot_id)
             finally:
-                mark(hotspots, sent)
+                hotspots.mark_segmentations_requested(sent, moment)
+                # Also releases the claimed rows.
+                session.commit()
         return len(sent)
 
     def _run(self) -> None:
@@ -177,8 +140,7 @@ class SegmentationDispatcher:
 
 class SegmentationResultService:
     """Saves what the worker reports. A hotspot leaves `pending` only once, so a duplicate result changes nothing, and
-    a late one can never land on work an annotator has started in the meantime. A segmented hotspot only takes a
-    result while it waits for a rescore, and then only its confidence."""
+    a late one can never land on work an annotator has started in the meantime."""
 
     def __init__(self, session_factory: sessionmaker[Session], storage: ObjectStorage) -> None:
         self._session_factory = session_factory
@@ -199,15 +161,10 @@ class SegmentationResultService:
             hotspot = hotspots.get_for_update(hotspot_id)
             if hotspot is None:
                 # Deleted while the model was running: its cleanup may have run before the worker's upload.
-                self._storage.delete_prefix(HOTSPOT_OBJECTS_PREFIX.format(hotspot_id=hotspot_id))
+                self._storage.delete_prefix(storage_keys.hotspot_prefix(hotspot_id))
                 logger.info("Hotspot %s was deleted during segmentation; its result was discarded", hotspot_id)
                 return
             if hotspot.segmentation_status != SegmentationStatus.PENDING:
-                if hotspot.segmentation_status == SegmentationStatus.DONE and hotspot.confidence_pending:
-                    self._save_rescore(
-                        session, hotspots, hotspot, schema_version, status, model_version, result_key, error
-                    )
-                    return
                 logger.info("Ignoring a result for hotspot %s (%s)", hotspot_id, hotspot.segmentation_status.value)
                 return
             if schema_version != SCHEMA_VERSION:
@@ -246,52 +203,6 @@ class SegmentationResultService:
 
     def _fail(self, session: Session, hotspot: Hotspot, message: str) -> None:
         hotspot.segmentation_status, hotspot.segmentation_error = SegmentationStatus.FAILED, message
-        session.commit()
-
-    def _save_rescore(
-        self,
-        session: Session,
-        hotspots: HotspotRepository,
-        hotspot: Hotspot,
-        schema_version: int,
-        status: str,
-        model_version: str | None,
-        result_key: str | None,
-        error: str | None,
-    ) -> None:
-        """Takes the confidence of the hotspot's existing model cells from a rescore; its cells are left alone."""
-        if schema_version != SCHEMA_VERSION:
-            self._end_rescore(session, hotspot, UNSUPPORTED_SCHEMA.format(schema_version=schema_version))
-            return
-        if status != STATUS_DONE or result_key is None or model_version is None:
-            self._end_rescore(session, hotspot, error or RESULT_UNREADABLE)
-            return
-        versions = hotspots.model_versions(hotspot.id)
-        if versions != {model_version}:
-            # Another model (or a mix) drew its cells, so this result's confidence would describe other cells.
-            names = ", ".join(sorted(str(version) for version in versions))
-            self._end_rescore(session, hotspot, OTHER_MODEL.format(versions=names, version=model_version))
-            return
-        # A storage error propagates: the rescore is sent again once SEGMENTATION_RESEND_AFTER has passed.
-        data = self._storage.get_bytes(result_key)
-        try:
-            result = SegmentationResult.model_validate_json(data)
-        except ValidationError:
-            logger.exception("Unreadable segmentation result %s", result_key)
-            self._end_rescore(session, hotspot, RESULT_UNREADABLE)
-            return
-        cells = [cell for _, _, cell in _valid_cells(result, hotspot)]
-        if _mean([cell.outline_confidence for cell in cells]) is None:
-            self._end_rescore(session, hotspot, NO_CONFIDENCE)
-            return
-        _set_confidences(hotspot, cells)
-        self._end_rescore(session, hotspot, None)
-
-    def _end_rescore(self, session: Session, hotspot: Hotspot, error: str | None) -> None:
-        """The rescore is over; on an error the hotspot keeps the confidence it had."""
-        if error is not None:
-            logger.warning("No confidence for hotspot %s: %s", hotspot.id, error)
-        hotspot.confidence_pending, hotspot.confidence_error = False, error
         session.commit()
 
 

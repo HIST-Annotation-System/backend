@@ -5,11 +5,10 @@ from sqlalchemy import CursorResult, Result, Select, delete, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.account import Account, RefreshToken
-from app.models.profile import AnnotatorProfile
 
 
 def _with_profile() -> Select[Account]:
-    return select(Account).options(joinedload(Account.profile).joinedload(AnnotatorProfile.categories))
+    return select(Account).options(joinedload(Account.profile))
 
 
 class AccountRepository:

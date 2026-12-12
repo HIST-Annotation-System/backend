@@ -7,13 +7,13 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 
-from app.core.config import settings
+from app.core.constants import API_PREFIX
 from app.middleware.concurrency_limit import ConcurrencyLimitMiddleware
 
 pytestmark = pytest.mark.anyio
 
 # The one CloudFront forwards, for the deploy's smoke test.
-API_HEALTH = f"{settings.API_V1_STR}/health"
+API_HEALTH = f"{API_PREFIX}/health"
 
 
 def client_for(limit: int, queue_timeout: float) -> tuple[httpx.AsyncClient, asyncio.Event, list[int]]:

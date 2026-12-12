@@ -1,13 +1,10 @@
 """How a hotspot is read: its review status, and the reannotation summary as the viewer sees it."""
 
-from app.models.account import Account, Role
+from app.models.account import Account
 from app.models.hotspot import Hotspot
 from app.models.tag import TagDimension
 from app.schemas.hotspots import HotspotRead, HotspotStatus
 from app.services.reannotation_read import summary_of
-
-# They see every annotator's reannotation work.
-RATING_MANAGER_ROLES = (Role.ADMIN, Role.ORG_ADMIN)
 
 
 def hotspot_status(hotspot: Hotspot) -> HotspotStatus:

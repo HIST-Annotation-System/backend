@@ -12,11 +12,10 @@ MIN_CONFIRMED = 3
 
 def full_name_of(account: Account) -> str | None:
     profile = account.profile
-    name = " ".join(part for part in (profile.first_name, profile.last_name) if part) if profile else ""
-    return name or None
+    return " ".join(part for part in (profile.first_name, profile.last_name) if part) or None
 
 
-def metric_value(agreement: HotspotAgreement) -> float | None:
+def metric_value(agreement: HotspotAgreement) -> float:
     return {
         AgreementMetric.KAPPA: agreement.kappa,
         AgreementMetric.AC1: agreement.ac1,
@@ -32,7 +31,6 @@ def summary_of(hotspot: Hotspot, viewer: Account | None) -> ReannotationSummary:
     mine = next((item for item in hotspot.reannotations if viewer is not None and item.account_id == viewer.id), None)
     agreement = hotspot.agreement
     return ReannotationSummary(
-        layered=hotspot.layered,
         my_status=mine.status if mine else None,
         started_count=len(hotspot.reannotations),
         confirmed_count=len(confirmed_of(hotspot)),

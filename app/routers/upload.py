@@ -1,10 +1,10 @@
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, status
 
 from app.dependencies.auth import AdminDep, UploaderDep, require_upload
 from app.dependencies.resources import ResourcesDep
-from app.dependencies.services import OrganizationServiceDep, SlideIngestServiceDep, SlideUploadServiceDep
+from app.dependencies.services import OrganizationServiceDep, SlideUploadServiceDep, start_ingest
 from app.exceptions.errors import ForbiddenError
 from app.models.account import Role
 from app.schemas.upload import (
@@ -59,13 +59,10 @@ def refresh_urls(req: RefreshUrlsRequest, service: SlideUploadServiceDep) -> Ref
 
 @router.post("/complete", status_code=status.HTTP_204_NO_CONTENT)
 def complete_upload(
-    req: CompleteUploadRequest,
-    service: SlideUploadServiceDep,
-    ingest: SlideIngestServiceDep,
-    resources: ResourcesDep,
+    req: CompleteUploadRequest, service: SlideUploadServiceDep, resources: ResourcesDep, background: BackgroundTasks
 ) -> None:
     service.complete_upload(req.slide_id, req.upload_id, {part.PartNumber: part.ETag for part in req.parts})
-    resources.ingest_pool.submit(ingest.ingest, req.slide_id)
+    background.add_task(start_ingest, resources, req.slide_id)
 
 
 @router.post("/{slide_id}/progress", status_code=status.HTTP_204_NO_CONTENT)
@@ -89,12 +86,12 @@ def import_from_storage(
     req: ImportFromStorageRequest,
     admin: AdminDep,
     service: SlideUploadServiceDep,
-    ingest: SlideIngestServiceDep,
     resources: ResourcesDep,
     organizations: OrganizationServiceDep,
+    background: BackgroundTasks,
 ) -> ImportFromStorageResponse:
     organization_id = organizations.target_for(admin, req.organization_id)
     slide_id, created = service.import_from_storage(req.key, admin.id, organization_id=organization_id)
     if created:
-        resources.ingest_pool.submit(ingest.ingest, slide_id)
+        background.add_task(start_ingest, resources, slide_id)
     return ImportFromStorageResponse(slide_id=slide_id, created=created)

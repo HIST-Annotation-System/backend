@@ -37,7 +37,6 @@ class Tag(Base):
             "name",
             unique=True,
             postgresql_where=text("organization_id IS NULL"),
-            sqlite_where=text("organization_id IS NULL"),
         ),
         Index("uq_tags_organization_name", "organization_id", "name", unique=True),
     )

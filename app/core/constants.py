@@ -1,5 +1,7 @@
 """Constants shared across modules (would otherwise be duplicated or owned by an unrelated module)."""
 
+API_PREFIX = "/api/v1"
+
 ACCESS_TOKEN_COOKIE = "access_token"
 REFRESH_TOKEN_COOKIE = "refresh_token"
 

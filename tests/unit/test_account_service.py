@@ -7,9 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.exceptions.errors import AppError, ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.models import Account, Role
-from app.models.category import Category
 from app.repositories.accounts import AccountRepository, RefreshTokenRepository
-from app.repositories.profiles import ProfileRepository
 from app.schemas.user import AccountCreate, ProfileSetup, ProfileUpdate
 from app.services.accounts import AccountService
 from app.services.auth import AuthService
@@ -20,7 +18,7 @@ class World:
         self.session = session
         self.factory = factory
         self.auth = AuthService(settings, AccountRepository(session), RefreshTokenRepository(session))
-        self.service = AccountService(AccountRepository(session), ProfileRepository(session), self.auth)
+        self.service = AccountService(AccountRepository(session), self.auth)
         self.org = factory.organization("Org A")
         self.other_org = factory.organization("Org B")
         self.admin = factory.account(Role.ADMIN, username="root")
@@ -75,24 +73,15 @@ class TestCreateAccount:
 
 
 class TestSetupProfile:
-    def test_first_login_sets_password_names_and_categories(self, world: World) -> None:
-        category = Category(name="Breast")
-        world.session.add(category)
+    def test_first_login_sets_password_and_names(self, world: World) -> None:
         account = world.factory.account(Role.ANNOTATOR, world.org, is_first_login=True)
         world.service.setup_profile(
             account.id,
-            ProfileSetup(new_password="new-password", first_name="Ada", last_name="L", category_ids=[category.id]),
+            ProfileSetup(new_password="new-password", first_name="Ada", last_name="L"),
         )
         assert not account.is_first_login
         assert world.auth.verify_password("new-password", account.hashed_password)
         assert (account.profile.first_name, account.profile.last_name) == ("Ada", "L")
-        assert [c.name for c in account.profile.categories] == ["Breast"]
-
-    def test_creates_a_missing_profile(self, world: World) -> None:
-        account = world.factory.account(Role.ANNOTATOR, world.org, is_first_login=True, with_profile=False)
-        world.service.setup_profile(account.id, ProfileSetup(new_password="password1", first_name="A", last_name="B"))
-        assert account.profile.first_name == "A"
-        assert account.profile.can_upload is False
 
     def test_only_once(self, world: World) -> None:
         with pytest.raises(AppError, match="already set up") as raised:

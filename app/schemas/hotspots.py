@@ -10,7 +10,7 @@ from app.models.hotspot import HotspotBatchStatus, HotspotFeature, HotspotImageT
 from app.schemas.reannotation import ReannotationSummary
 from app.schemas.tags import TagRead
 
-HOTSPOT_UPDATE_EMPTY = "Provide name, folder_id and/or reannotated."
+HOTSPOT_UPDATE_EMPTY = "Provide name and/or folder_id."
 DUPLICATE_BOXES = "Each box may be listed only once."
 HOTSPOT_BATCH_MAX_BOXES = 100
 
@@ -58,11 +58,6 @@ class HotspotFolderWrite(BaseModel):
 class HotspotFolderCreate(HotspotFolderWrite):
     # Only the system admin chooses; everyone else creates folders in their own organization.
     organization_id: int | None = None
-
-
-class ConfidenceRescoreRead(BaseModel):
-    # Hotspots of the folder sent to the model again for its confidence (those it has segmented).
-    queued: int
 
 
 class HotspotFolderRead(BaseModel):
@@ -126,11 +121,10 @@ class HotspotBatchRead(BaseModel):
 class HotspotUpdate(BaseModel):
     name: Name | None = None
     folder_id: uuid.UUID | None = None
-    reannotated: bool | None = None
 
     @model_validator(mode="after")
     def _require_change(self) -> Self:
-        if self.name is None and self.folder_id is None and self.reannotated is None:
+        if self.name is None and self.folder_id is None:
             raise ValueError(HOTSPOT_UPDATE_EMPTY)
         return self
 
@@ -168,6 +162,4 @@ class HotspotRead(BaseModel):
     # The model's confidence averaged over its cells, 0..1; null until it has reported it.
     model_outline_confidence: float | None = None
     model_class_confidence: float | None = None
-    # A rescore of that confidence was asked for and has not come back yet.
-    confidence_pending: bool = False
     created_at: datetime

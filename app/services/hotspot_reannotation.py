@@ -12,8 +12,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
 
-from app.exceptions.errors import ConflictError, InvalidInputError, NotFoundError
-from app.models.account import Account
+from app.exceptions.errors import ConflictError, NotFoundError
+from app.models.account import Account, Role
 from app.models.hotspot import AnnotationKind, AnnotationSource, Hotspot, HotspotAnnotation, SegmentationStatus
 from app.models.organization import Organization
 from app.models.reannotation import HotspotAgreement, HotspotReannotation, ReannotationStatus
@@ -21,12 +21,10 @@ from app.repositories.hotspots import HotspotRepository
 from app.repositories.organizations import OrganizationRepository
 from app.schemas.reannotation import AgreementRead, AgreementSettings
 from app.services.agreement import Cell, compute, polygon_of
-from app.services.hotspot_reader import RATING_MANAGER_ROLES
 from app.services.hotspots import HOTSPOT_NOT_FOUND, require_hotspot
 from app.services.organizations import ORGANIZATION_NOT_FOUND
 from app.services.reannotation_read import MIN_CONFIRMED, agreement_read, confirmed_of, metric_value
 
-NOT_LAYERED = "This hotspot was annotated before layers existed; it is marked reannotated by hand."
 SEGMENTATION_PENDING = "The model is still segmenting this hotspot; start once its cells have arrived."
 NOT_STARTED = "You have not started reannotating this hotspot."
 
@@ -50,7 +48,7 @@ class HotspotReannotationService:
 
     def start(self, hotspot_id: uuid.UUID, user: Account) -> AgreementRead:
         """Gives `user` a layer of their own, copied from the model's cells (nothing happens if they have one)."""
-        hotspot = self._require_layered(hotspot_id)
+        hotspot = require_hotspot(self._hotspots, hotspot_id)
         if self._own(hotspot, user) is not None:
             return self._read(hotspot, user)
         if hotspot.segmentation_status == SegmentationStatus.PENDING:
@@ -89,8 +87,7 @@ class HotspotReannotationService:
         return AgreementSettings(metric=organization.agreement_metric, threshold=organization.agreement_threshold)
 
     def update_settings(self, organization_id: int, settings: AgreementSettings) -> AgreementSettings:
-        """Judges the organization's hotspots again by the new settings, from the figures already worked out (or, when
-        the chosen one was not worked out yet, from the cells)."""
+        """Judges the organization's hotspots again by the new settings, from the figures already worked out."""
         organization = self._require_organization(organization_id)
         organization.agreement_metric, organization.agreement_threshold = settings.metric, settings.threshold
         hotspots = list(self._hotspots.list_judged(organization_id))
@@ -99,17 +96,13 @@ class HotspotReannotationService:
             if agreement is None:
                 continue
             agreement.metric, agreement.threshold = settings.metric, settings.threshold
-            value = metric_value(agreement)
-            if value is None:
-                self._judge(hotspot, None)
-            else:
-                self._apply(hotspot, value >= settings.threshold, None)
+            self._apply(hotspot, metric_value(agreement) >= settings.threshold, None)
         self._hotspots.save_all(hotspots)
         self._organizations.save(organization)
         return settings
 
     def _set_status(self, hotspot_id: uuid.UUID, user: Account, status: ReannotationStatus) -> AgreementRead:
-        hotspot = self._require_layered(hotspot_id)
+        hotspot = require_hotspot(self._hotspots, hotspot_id)
         own = self._own(hotspot, user)
         if own is None:
             raise ConflictError(NOT_STARTED)
@@ -147,7 +140,7 @@ class HotspotReannotationService:
         }
         agreement.metric, agreement.threshold = organization.agreement_metric, organization.agreement_threshold
         hotspot.agreement = agreement
-        self._apply(hotspot, (metric_value(agreement) or 0) >= agreement.threshold, actor)
+        self._apply(hotspot, metric_value(agreement) >= agreement.threshold, actor)
 
     @staticmethod
     def _apply(hotspot: Hotspot, ready: bool, actor: Account | None) -> None:
@@ -158,7 +151,7 @@ class HotspotReannotationService:
             hotspot.reannotated_at, hotspot.reannotated_by_id = datetime.now(UTC), actor.id if actor else None
 
     def _read(self, hotspot: Hotspot, viewer: Account) -> AgreementRead:
-        return agreement_read(hotspot, viewer, per_annotator=viewer.role in RATING_MANAGER_ROLES)
+        return agreement_read(hotspot, viewer, per_annotator=viewer.role in (Role.ADMIN, Role.ORG_ADMIN))
 
     def _model_cells(self, hotspot_id: uuid.UUID) -> Sequence[HotspotAnnotation]:
         return [
@@ -170,12 +163,6 @@ class HotspotReannotationService:
     @staticmethod
     def _own(hotspot: Hotspot, user: Account) -> HotspotReannotation | None:
         return next((item for item in hotspot.reannotations if item.account_id == user.id), None)
-
-    def _require_layered(self, hotspot_id: uuid.UUID) -> Hotspot:
-        hotspot = require_hotspot(self._hotspots, hotspot_id)
-        if not hotspot.layered:
-            raise InvalidInputError(NOT_LAYERED)
-        return hotspot
 
     def _organization_of(self, hotspot: Hotspot) -> Organization:
         folder = self._hotspots.get_folder(hotspot.folder_id)

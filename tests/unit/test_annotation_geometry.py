@@ -37,7 +37,7 @@ def annotation(kind: AnnotationKind, geometry: dict[str, Any], cell_type_id: int
 def triangle_curve(kind: str = "corner") -> CurveGeometry:
     return CurveGeometry(
         points=[
-            CurvePoint(type=kind, point=(10, 10), in_handle=(5, 10), out_handle=(15, 10)),  # type: ignore[arg-type]
+            CurvePoint(type=kind, point=(10, 10), in_handle=(5, 10), out_handle=(15, 10)),
             CurvePoint(type="corner", point=(50, 10)),
             CurvePoint(type="corner", point=(30, 40)),
         ]

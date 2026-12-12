@@ -79,21 +79,23 @@ With the stack's services running (`docker compose up -d postgres s3 redis`) and
 uv sync
 uv run alembic upgrade head
 uv run python -m scripts.create_admin     # once: creates the admin account
-uv run uvicorn app.main:app --reload --no-access-log
+uv run uvicorn --factory app.main:create_app --reload --no-access-log
 ```
 
 ### Tests and checks
 
 ```bash
-uv run python -m pytest tests   # plain `pytest` would not put the project root on sys.path
+uv run pytest                   # needs the test database below
 uv run mypy app                 # strict type checking
 uv run ruff check .             # lint (`--fix` repairs most findings)
 uv run ruff format .            # formatting; CI runs `--check`
 uv run alembic check            # fails if the models and the migrations have drifted (needs postgres)
 ```
 
-The tests need no running service and read the settings from `.env.local` (CI copies `.env.example`). They are in
-`tests/unit` (pure functions), `tests/services`, `tests/api` (routers through FastAPI's test client) and `tests/tasks`.
+The tests run against PostgreSQL, like production; each test is rolled back. Start a throwaway database once with
+`docker run -d --name zpi-test-pg -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=test -p
+127.0.0.1:5435:5432 postgres:17-alpine`, or point `TEST_DATABASE_URL` at another one (its tables are recreated). They
+read no `.env` file. They are in `tests/unit` and `tests/services`.
 End-to-end tests of the whole app live in the frontend repository (`e2e/`).
 
 CI (`.github/workflows/ci.yml`) runs ruff, mypy, the tests, a single-Alembic-head check and, when `infra/` changed,
@@ -278,11 +280,7 @@ only count `human` rows; the editor and the GeoJSON export show both. The model'
 
 **The model's uncertainty.** The model also reports how sure it is of each cell's outline and type. Every
 segmentation stores the means over the hotspot's cells (`model_outline_confidence`, `model_class_confidence`), and the
-catalog can sort by uncertainty (1 - confidence), most uncertain first. Hotspots segmented before this have no values:
-a manager rescores them a folder at a time (`POST /hotspot-folders/{id}/confidence-rescore`, the gauge button next to
-the folder). Each goes to the worker once more and only its two means change, never its cells. Rescores go out after
-any pending hotspot, at most `RESCORES_IN_FLIGHT` at a time; a lost one is sent again after
-`SEGMENTATION_RESEND_AFTER`, and a failed one ends with `confidence_error` and keeps the old values.
+catalog can sort by uncertainty (1 - confidence), most uncertain first.
 
 ## API
 
@@ -292,7 +290,7 @@ request and response schemas is the generated OpenAPI documentation at `/docs`.
 | Prefix | Router | Purpose |
 |---|---|---|
 | `/auth` | `auth.py` | Login, logout, token refresh, first-login profile setup, the current user |
-| `/organizations`, `/users`, `/categories` | `organizations.py`, `users.py`, `categories.py` | Organizations, accounts, annotator categories |
+| `/organizations`, `/users` | `organizations.py`, `users.py` | Organizations, accounts |
 | `/upload` | `upload.py` | Multipart upload of slides with presigned URLs, import from the bucket |
 | `/slides` | `slides.py` | Slide library, metadata, Deep Zoom descriptor and tiles, thumbnail, region export |
 | `/storage` | `storage.py` | Browsing the bucket (admin) |

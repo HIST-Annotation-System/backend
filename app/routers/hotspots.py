@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 
 from app.core.constants import CONTENT_DISPOSITION_ATTACHMENT, MEDIA_TYPE_GEOJSON
@@ -13,13 +13,12 @@ from app.dependencies.services import (
     HotspotServiceDep,
     OrganizationServiceDep,
     TagServiceDep,
-    run_hotspot_batch,
+    start_hotspot_batch,
 )
 from app.schemas.annotations import AnnotationCreate, AnnotationRead, AnnotationUpdate
 from app.schemas.hotspots import (
     BoxFeatures,
     BoxFeaturesRequest,
-    ConfidenceRescoreRead,
     HotspotBatchCreate,
     HotspotBatchRead,
     HotspotFolderCreate,
@@ -67,19 +66,6 @@ def delete_folder(folder_id: uuid.UUID, service: HotspotServiceDep, _manager: Ma
     service.delete_folder(folder_id)
 
 
-@router.post(
-    "/hotspot-folders/{folder_id}/confidence-rescore",
-    response_model=ConfidenceRescoreRead,
-    status_code=status.HTTP_202_ACCEPTED,
-)
-def rescore_folder_confidence(
-    folder_id: uuid.UUID, service: HotspotServiceDep, _manager: ManagerDep
-) -> ConfidenceRescoreRead:
-    """Sends the folder's segmented hotspots to the model again for its confidence in their cells; the results come
-    in over the next minutes (a few hotspots at a time, after any waiting for their first segmentation)."""
-    return ConfidenceRescoreRead(queued=service.request_confidence_rescore(folder_id))
-
-
 @router.post("/hotspot-folders/{folder_id}/images", response_model=HotspotRead, status_code=status.HTTP_201_CREATED)
 def upload_hotspot_image(
     folder_id: uuid.UUID, file: UploadFile, service: HotspotServiceDep, _uploader: UploaderDep
@@ -112,12 +98,12 @@ def tag_hotspots(data: HotspotTagsBulk, service: TagServiceDep, user: CurrentUse
 
 @router.post("/hotspot-batches", response_model=HotspotBatchRead, status_code=status.HTTP_202_ACCEPTED)
 def create_hotspot_batch(
-    data: HotspotBatchCreate, service: HotspotServiceDep, resources: ResourcesDep
+    data: HotspotBatchCreate, service: HotspotServiceDep, resources: ResourcesDep, background: BackgroundTasks
 ) -> HotspotBatchRead:
     """Start cutting slide squares out into hotspots; a retry with the same id returns that batch."""
     batch, created = service.create_batch(data)
     if created:
-        resources.hotspot_pool.submit(run_hotspot_batch, resources, batch.id)
+        background.add_task(start_hotspot_batch, resources, batch.id)
     return batch
 
 

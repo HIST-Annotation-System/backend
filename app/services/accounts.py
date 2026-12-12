@@ -2,7 +2,6 @@ from app.exceptions.errors import AppError, ConflictError, ForbiddenError, Inval
 from app.models.account import Account, Role
 from app.models.profile import AnnotatorProfile
 from app.repositories.accounts import AccountRepository
-from app.repositories.profiles import ProfileRepository
 from app.schemas.user import AccountCreate, ProfileSetup, ProfileUpdate
 from app.services.auth import AuthService
 
@@ -21,9 +20,8 @@ ORG_ADMIN_ASSIGNABLE_ROLES = (Role.ANNOTATOR, Role.ORG_ADMIN)
 
 
 class AccountService:
-    def __init__(self, account_repo: AccountRepository, profile_repo: ProfileRepository, auth_service: AuthService):
+    def __init__(self, account_repo: AccountRepository, auth_service: AuthService):
         self.account_repo = account_repo
-        self.profile_repo = profile_repo
         self.auth_service = auth_service
 
     def get_account(self, account_id: int) -> Account:
@@ -51,20 +49,10 @@ class AccountService:
             role=data.role,
             is_first_login=True,
             organization_id=organization_id,
+            # Named by the user at their first sign-in.
+            profile=AnnotatorProfile(first_name="", last_name="", can_upload=data.can_upload),
         )
-        self.account_repo.create(account)
-
-        # Create an empty profile immediately so admin can set can_upload
-        profile = AnnotatorProfile(
-            account_id=account.id,
-            first_name="",
-            last_name="",
-            can_upload=data.can_upload,
-        )
-        self.profile_repo.create(profile)
-        self.account_repo.flush()
-
-        return account
+        return self.account_repo.create(account)
 
     def setup_profile(self, account_id: int, data: ProfileSetup) -> Account:
         account = self.get_account(account_id)
@@ -74,22 +62,8 @@ class AccountService:
         account.hashed_password = self.auth_service.get_password_hash(data.new_password)
         account.is_first_login = False
 
-        if not account.profile:
-            # Fallback if profile wasn't created (e.g. older users)
-            account.profile = AnnotatorProfile(
-                account_id=account.id,
-                first_name=data.first_name,
-                last_name=data.last_name,
-                can_upload=False,
-            )
-            self.profile_repo.create(account.profile)
-        else:
-            account.profile.first_name = data.first_name
-            account.profile.last_name = data.last_name
-
-        categories = self.profile_repo.get_categories_by_ids(data.category_ids)
-        account.profile.categories = categories
-
+        account.profile.first_name = data.first_name
+        account.profile.last_name = data.last_name
         self.account_repo.flush()
         return account
 
@@ -109,16 +83,13 @@ class AccountService:
             # Whoever signed in with the old password (or holds a stolen session) has to sign in again.
             self.auth_service.revoke_all_refresh_tokens(target_account.id)
 
-        if target_account.profile:
-            if data.first_name is not None:
-                target_account.profile.first_name = data.first_name
-            if data.last_name is not None:
-                target_account.profile.last_name = data.last_name
-            if data.can_upload is not None and is_admin:
-                target_account.profile.can_upload = data.can_upload
-            if data.category_ids is not None:
-                categories = self.profile_repo.get_categories_by_ids(data.category_ids)
-                target_account.profile.categories = categories
+        profile = target_account.profile
+        if data.first_name is not None:
+            profile.first_name = data.first_name
+        if data.last_name is not None:
+            profile.last_name = data.last_name
+        if data.can_upload is not None and is_admin:
+            profile.can_upload = data.can_upload
 
         self.account_repo.flush()
         return target_account

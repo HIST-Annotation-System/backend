@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text, UniqueConstraint, false, func, select, true
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text, UniqueConstraint, false, func, select
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 if TYPE_CHECKING:
@@ -113,10 +113,6 @@ class Hotspot(Base):
     # Who marked it reannotated; null while it is not, for marks made before this was recorded, and once that
     # account is deleted.
     reannotated_by_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"), index=True)
-    # Reannotated one layer per annotator, with the verdict derived from their agreement (see
-    # app.services.hotspot_reannotation). False for hotspots annotated in the old shared way: they keep their pool and
-    # their manual mark.
-    layered: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     segmentation_status: Mapped[SegmentationStatus] = mapped_column(
         Enum(
             SegmentationStatus,
@@ -131,19 +127,12 @@ class Hotspot(Base):
         index=True,
     )
     segmentation_error: Mapped[str | None] = mapped_column(Text)
-    # When a stack last sent the job to its worker; null until one has. See app.services.segmentation.
+    # When the job was last sent to the worker; null until it has been. See app.services.segmentation.
     segmentation_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # How sure the model is of its cells, averaged over them (0..1): of the outlines, and of the cell types (cells it
-    # gave no type left out). Set with every segmentation; null for a hotspot segmented before, until it is rescored.
+    # gave no type left out). Set with every segmentation.
     model_outline_confidence: Mapped[float | None]
     model_class_confidence: Mapped[float | None]
-    # Someone asked for the confidence to be worked out again (a whole folder at a time; see
-    # app.services.segmentation): the image goes to the model once more, and only the two means change.
-    confidence_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    # When that rescore was last sent to a worker; a lost one is sent again after the usual wait.
-    confidence_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Why the last rescore gave no confidence (another model drew the cells, the image failed, ...).
-    confidence_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     tag_links: Mapped[list["HotspotTag"]] = relationship(

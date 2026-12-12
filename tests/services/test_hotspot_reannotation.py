@@ -1,15 +1,13 @@
 import uuid
-from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.orm import Session
 
-from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError
-from app.models import Account, Base, CellType, Hotspot, HotspotAnnotation, HotspotFolder, Organization, Role
+from app.exceptions.errors import ConflictError, ForbiddenError
+from app.models import Account, CellType, Hotspot, HotspotAnnotation, HotspotFolder, Organization, Role
 from app.models.hotspot import AnnotationKind, AnnotationSource, SegmentationStatus
 from app.models.organization import AgreementMetric
+from app.models.profile import AnnotatorProfile
 from app.repositories.cell_types import CellTypeRepository
 from app.repositories.hotspots import HotspotRepository
 from app.repositories.organizations import OrganizationRepository
@@ -66,7 +64,13 @@ class World:
         self.annotations = HotspotAnnotationService(hotspots, CellTypeRepository(session))
 
     def user(self, name: str, role: Role) -> Account:
-        account = Account(username=name, hashed_password="x", role=role, organization_id=self.organization.id)
+        account = Account(
+            username=name,
+            hashed_password="x",
+            role=role,
+            organization_id=self.organization.id,
+            profile=AnnotatorProfile(first_name="", last_name="", can_upload=False),
+        )
         self.session.add(account)
         self.session.flush()
         return account
@@ -86,11 +90,8 @@ class World:
 
 
 @pytest.fixture
-def world() -> Iterator[World]:
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
-    with sessionmaker(bind=engine, expire_on_commit=False)() as session:
-        yield World(session)
+def world(session: Session) -> World:
+    return World(session)
 
 
 def test_start_copies_the_model_cells_into_the_users_own_layer(world: World) -> None:
@@ -167,20 +168,16 @@ def test_changing_the_metric_or_threshold_judges_the_hotspot_again(world: World)
     assert not world.reannotated()
 
 
-def test_ac1_is_stored_and_worked_out_again_when_missing(world: World) -> None:
+def test_ac1_is_stored_and_can_decide(world: World) -> None:
     for user in world.users[:3]:
         world.finish(user)
     agreement = world.reannotation.get(world.hotspot.id, world.admin)
     assert agreement.ac1 == 1.0
     assert agreement.annotators is not None and all(item.ac1_without == 1.0 for item in agreement.annotators)
 
-    # An agreement worked out before AC1 existed is worked out again once AC1 decides.
-    assert world.hotspot.agreement is not None
-    world.hotspot.agreement.ac1 = None
     world.reannotation.update_settings(
         world.organization.id, AgreementSettings(metric=AgreementMetric.AC1, threshold=0.6)
     )
-    assert world.hotspot.agreement.ac1 == 1.0
     assert world.reannotated()
 
 
@@ -218,17 +215,6 @@ def test_only_the_author_edits_their_own_unconfirmed_layer(world: World) -> None
         world.annotations.delete_annotation(world.hotspot.id, own.id, first)
     world.reannotation.unconfirm(world.hotspot.id, first)
     world.annotations.delete_annotation(world.hotspot.id, own.id, first)
-
-
-def test_hotspots_annotated_the_old_way_keep_their_manual_mark(world: World) -> None:
-    world.hotspot.layered = False
-    with pytest.raises(InvalidInputError):
-        world.reannotation.start(world.hotspot.id, world.users[0])
-    # Everyone still sees and edits the one shared pool.
-    world.annotations.update_annotation(
-        world.hotspot.id, world.model_cells[0].id, AnnotationUpdate(cell_type_id=world.types[1].id), world.users[0]
-    )
-    assert len(world.annotations.list_annotations(world.hotspot.id, world.users[1])) == 4
 
 
 def test_a_copy_of_a_model_cell_is_untouched_until_its_author_changes_it(world: World) -> None:

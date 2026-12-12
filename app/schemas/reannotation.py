@@ -11,8 +11,6 @@ from app.models.reannotation import ReannotationStatus
 class ReannotationSummary(BaseModel):
     """Where a hotspot's reannotation stands, as everyone sees it (also listed with every hotspot)."""
 
-    # False: annotated in the old shared way, marked reannotated by hand.
-    layered: bool = True
     # The viewer's own status; null until they start.
     my_status: ReannotationStatus | None = None
     started_count: int = 0
@@ -41,8 +39,7 @@ class AnnotatorFiguresRead(BaseModel):
     username: str
     full_name: str | None
     kappa_without: float
-    # Null for agreements worked out before AC1 was added.
-    ac1_without: float | None = None
+    ac1_without: float
     iou_without: float
     iou_with_rest: float
     # unchanged / reshaped / relabeled / added: ids of their own cells; removed: ids of the model's cells.
