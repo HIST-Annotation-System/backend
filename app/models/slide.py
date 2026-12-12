@@ -3,11 +3,11 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.constants import NAME_MAX_LENGTH, STORAGE_KEY_MAX_LENGTH
-from app.models.base import Base, JsonType
+from app.models.base import Base, JsonType, str_enum
 
 if TYPE_CHECKING:
     from app.models.account import Account
@@ -20,8 +20,6 @@ class SlideStatus(enum.StrEnum):
     FAILED = "failed"
 
 
-# Must stay >= the longest SlideStatus value (currently "processing", 10 chars) - keep headroom for new ones.
-SLIDE_STATUS_MAX_LENGTH = 16
 VENDOR_MAX_LENGTH = 64
 
 
@@ -38,14 +36,7 @@ class Slide(Base):
     storage_key: Mapped[str] = mapped_column(String(STORAGE_KEY_MAX_LENGTH), unique=True)
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     status: Mapped[SlideStatus] = mapped_column(
-        Enum(
-            SlideStatus,
-            name="slide_status",
-            native_enum=False,
-            create_constraint=True,
-            length=SLIDE_STATUS_MAX_LENGTH,
-            values_callable=lambda statuses: [status.value for status in statuses],
-        ),
+        str_enum(SlideStatus, length=16),
         default=SlideStatus.UPLOADING,
         index=True,
     )

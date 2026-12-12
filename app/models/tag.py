@@ -2,15 +2,13 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, func, text
+from sqlalchemy import DateTime, ForeignKey, Index, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.account import Account
-from app.models.base import Base
+from app.models.base import Base, str_enum
 
 TAG_NAME_MAX_LENGTH = 64
-# Must stay >= the longest TagDimension value.
-TAG_DIMENSION_MAX_LENGTH = 16
 
 
 class TagDimension(enum.StrEnum):
@@ -45,16 +43,7 @@ class Tag(Base):
     name: Mapped[str] = mapped_column(String(TAG_NAME_MAX_LENGTH))
     # Null for global tags.
     organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
-    dimension: Mapped[TagDimension | None] = mapped_column(
-        Enum(
-            TagDimension,
-            name="tag_dimension",
-            native_enum=False,
-            create_constraint=True,
-            length=TAG_DIMENSION_MAX_LENGTH,
-            values_callable=lambda dimensions: [item.value for item in dimensions],
-        )
-    )
+    dimension: Mapped[TagDimension | None] = mapped_column(str_enum(TagDimension, length=16))
     weight: Mapped[int]
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

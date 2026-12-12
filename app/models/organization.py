@@ -1,11 +1,11 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, Float, String, func
+from sqlalchemy import DateTime, Float, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.constants import NAME_MAX_LENGTH
-from app.models.base import Base
+from app.models.base import Base, str_enum
 
 
 class AgreementMetric(enum.StrEnum):
@@ -16,8 +16,6 @@ class AgreementMetric(enum.StrEnum):
     IOU = "iou"
 
 
-# Must stay >= the longest AgreementMetric value.
-AGREEMENT_METRIC_MAX_LENGTH = 8
 DEFAULT_AGREEMENT_THRESHOLD = 0.6
 
 
@@ -31,14 +29,7 @@ class Organization(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # What a hotspot's annotators have to agree on, and how much, before it counts as fully reannotated.
     agreement_metric: Mapped[AgreementMetric] = mapped_column(
-        Enum(
-            AgreementMetric,
-            name="agreement_metric",
-            native_enum=False,
-            create_constraint=True,
-            length=AGREEMENT_METRIC_MAX_LENGTH,
-            values_callable=lambda metrics: [item.value for item in metrics],
-        ),
+        str_enum(AgreementMetric, length=8),
         default=AgreementMetric.KAPPA,
         server_default=AgreementMetric.KAPPA.value,
     )

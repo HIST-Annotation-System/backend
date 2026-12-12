@@ -1,12 +1,8 @@
 import enum
 
-from sqlalchemy import Enum
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base
-
-# Must stay >= the longest PriorityComponent value.
-PRIORITY_COMPONENT_MAX_LENGTH = 32
+from app.models.base import Base, str_enum
 
 
 class PriorityComponent(enum.StrEnum):
@@ -25,14 +21,7 @@ class PriorityWeight(Base):
     __tablename__ = "priority_weights"
 
     component: Mapped[PriorityComponent] = mapped_column(
-        Enum(
-            PriorityComponent,
-            name="priority_component",
-            native_enum=False,
-            create_constraint=True,
-            length=PRIORITY_COMPONENT_MAX_LENGTH,
-            values_callable=lambda components: [item.value for item in components],
-        ),
+        str_enum(PriorityComponent, length=32),
         primary_key=True,
     )
     weight: Mapped[float]

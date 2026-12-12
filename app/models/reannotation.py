@@ -3,12 +3,12 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Enum, Float, ForeignKey, UniqueConstraint, func
+from sqlalchemy import DateTime, Float, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.account import Account
-from app.models.base import Base, JsonType
-from app.models.organization import AGREEMENT_METRIC_MAX_LENGTH, AgreementMetric
+from app.models.base import Base, JsonType, str_enum
+from app.models.organization import AgreementMetric
 
 
 class ReannotationStatus(enum.StrEnum):
@@ -16,10 +16,6 @@ class ReannotationStatus(enum.StrEnum):
 
     DRAFT = "draft"
     CONFIRMED = "confirmed"
-
-
-# Must stay >= the longest ReannotationStatus value.
-REANNOTATION_STATUS_MAX_LENGTH = 16
 
 
 class HotspotReannotation(Base):
@@ -32,14 +28,7 @@ class HotspotReannotation(Base):
     hotspot_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hotspots.id", ondelete="CASCADE"), index=True)
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
     status: Mapped[ReannotationStatus] = mapped_column(
-        Enum(
-            ReannotationStatus,
-            name="reannotation_status",
-            native_enum=False,
-            create_constraint=True,
-            length=REANNOTATION_STATUS_MAX_LENGTH,
-            values_callable=lambda statuses: [item.value for item in statuses],
-        ),
+        str_enum(ReannotationStatus, length=16),
         default=ReannotationStatus.DRAFT,
     )
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -63,15 +52,6 @@ class HotspotAgreement(Base):
     iou: Mapped[float] = mapped_column(Float)
     # Account id -> that annotator's figures and changes against the model (see app.services.agreement).
     per_annotator: Mapped[dict[str, Any]] = mapped_column(JsonType)
-    metric: Mapped[AgreementMetric] = mapped_column(
-        Enum(
-            AgreementMetric,
-            name="agreement_metric",
-            native_enum=False,
-            create_constraint=True,
-            length=AGREEMENT_METRIC_MAX_LENGTH,
-            values_callable=lambda metrics: [item.value for item in metrics],
-        )
-    )
+    metric: Mapped[AgreementMetric] = mapped_column(str_enum(AgreementMetric, length=8))
     threshold: Mapped[float] = mapped_column(Float)
     computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
