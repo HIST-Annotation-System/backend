@@ -172,7 +172,6 @@ from AWS SSM Parameter Store at each deploy (see [`infra/README.md`](infra/READM
 | `JWT_SECRET`, `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS` | Login tokens, kept in HTTP-only cookies |
 | `COOKIE_SECURE` | Send the cookies over HTTPS only; `true` in production, `false` over plain HTTP |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | The administrator `create_admin` creates when the account does not exist |
-| `BACKEND_CORS_ORIGINS` | Origins allowed to call the API from a browser (the Vite dev server) |
 | `SEGMENTATION_ENABLED` | Send hotspots to the ml-worker (see [Cell segmentation](#cell-segmentation)) |
 | `CELERY_BROKER_URL`, `CELERY_BROKER_TRANSPORT_OPTIONS` | The broker shared with the ml-worker: Redis locally, SQS in production |
 | `LOG_LEVEL` | `INFO` by default |

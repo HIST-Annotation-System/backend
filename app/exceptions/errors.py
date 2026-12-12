@@ -57,6 +57,9 @@ class TooManyRequestsError(AppError):
         self.headers = {"Retry-After": str(retry_after_seconds)}
 
 
+INTERNAL_ERROR = "Internal server error."
+
+
 class InsufficientStorageError(AppError):
     status_code = status.HTTP_507_INSUFFICIENT_STORAGE
 
@@ -83,5 +86,11 @@ def _app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
 
 
+def _unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Logged by RequestLoggingMiddleware; the client gets the usual error body.
+    return JSONResponse(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, content={"detail": INTERNAL_ERROR})
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppError, _app_error_handler)
+    app.add_exception_handler(Exception, _unexpected_error_handler)

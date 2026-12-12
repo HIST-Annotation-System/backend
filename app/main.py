@@ -2,7 +2,6 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import Settings, get_settings
 from app.core.constants import API_PREFIX
@@ -50,18 +49,9 @@ def create_app(
         lifespan=lifespan,
     )
 
-    # Innermost, so a request turned away as busy is still logged and gets CORS headers.
+    # Innermost, so a request turned away as busy is still logged.
     app.add_middleware(ConcurrencyLimitMiddleware, limit=MAX_REQUESTS_IN_PROGRESS)
     app.add_middleware(RequestLoggingMiddleware)
-
-    if settings.BACKEND_CORS_ORIGINS:
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=[str(origin).rstrip("/") for origin in settings.BACKEND_CORS_ORIGINS],
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
 
     register_exception_handlers(app)
 
