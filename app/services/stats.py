@@ -3,9 +3,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from app.models.account import Role
-from app.models.hotspot import AnnotationKind, AnnotationSource, Hotspot, HotspotAnnotation
+from app.models.hotspot import AnnotationKind, AnnotationSource, Hotspot, HotspotAnnotation, HotspotStatus
 from app.repositories.stats import StatsRepository
-from app.schemas.hotspots import HotspotStatus
 from app.schemas.stats import (
     AccountCounts,
     AnnotatorLoad,

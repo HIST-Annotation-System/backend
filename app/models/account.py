@@ -44,6 +44,10 @@ class Account(Base):
         "RefreshToken", back_populates="account", cascade="all, delete-orphan"
     )
 
+    @property
+    def full_name(self) -> str | None:
+        return " ".join(part for part in (self.profile.first_name, self.profile.last_name) if part) or None
+
 
 class RefreshToken(Base):
     __tablename__ = "refresh_tokens"

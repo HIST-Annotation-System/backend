@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.models import Hotspot, Role
-from app.models.hotspot import HotspotBatch, HotspotBatchStatus, HotspotFeature, SegmentationStatus
+from app.models.hotspot import HotspotBatch, HotspotBatchStatus, HotspotFeature, HotspotStatus, SegmentationStatus
 from app.models.organization import AgreementMetric
 from app.models.reannotation import HotspotAgreement
 from app.models.slide import Slide, SlideStatus
@@ -23,16 +23,13 @@ from app.schemas.hotspots import (
     BoxFeaturesRequest,
     HotspotBatchCreate,
     HotspotSort,
-    HotspotStatus,
     HotspotUpdate,
     SortOrder,
 )
-from app.services.hotspot_reader import hotspot_status
 from app.services.hotspots import (
     HOTSPOT_BOX_SIZE,
     HotspotService,
 )
-from app.services.reannotation_read import full_name_of, metric_value
 
 ALL_FEATURES = {feature.value: 0.0 for feature in HotspotFeature}
 
@@ -158,8 +155,8 @@ class TestListing:
         TagService(TagRepository(world.session), HotspotRepository(world.session)).tag_hotspots(
             [tagged.id], add=[important.id, right.id], remove=[], user=user
         )
-        assert hotspot_status(tagged) == HotspotStatus.TO_REANNOTATE
-        assert hotspot_status(untagged) == HotspotStatus.UNTAGGED
+        assert tagged.status == HotspotStatus.TO_REANNOTATE
+        assert untagged.status == HotspotStatus.UNTAGGED
         ids = lambda **kw: [h.id for h in world.service.list_hotspots(None, **kw)]  # noqa: E731
         assert ids(status=HotspotStatus.TO_REANNOTATE) == [tagged.id]
         assert ids(status=HotspotStatus.UNTAGGED) == [untagged.id]
@@ -167,7 +164,7 @@ class TestListing:
         assert ids(sort=HotspotSort.SCORE) == [tagged.id, untagged.id]
 
     def test_reannotated_status_wins(self, world: World) -> None:
-        assert hotspot_status(world.hotspot(reannotated_at=datetime.now(UTC))) == HotspotStatus.REANNOTATED
+        assert world.hotspot(reannotated_at=datetime.now(UTC)).status == HotspotStatus.REANNOTATED
 
     def test_sort_by_disagreement_uses_the_agreement_metric(self, world: World) -> None:
         agree, disagree, unknown = world.hotspot(3), world.hotspot(2), world.hotspot(1)
@@ -403,17 +400,17 @@ class TestReannotationRead:
     def test_full_name(self, factory: Factory) -> None:
         account = factory.account()
         account.profile.first_name, account.profile.last_name = "Ada", ""
-        assert full_name_of(account) == "Ada"
+        assert account.full_name == "Ada"
         account.profile.first_name = ""
-        assert full_name_of(account) is None
+        assert account.full_name is None
 
     def test_metric_value_follows_the_metric(self) -> None:
         agreement = HotspotAgreement(kappa=0.3, ac1=0.5, iou=0.7, metric=AgreementMetric.KAPPA)
-        assert metric_value(agreement) == 0.3
+        assert agreement.value == 0.3
         agreement.metric = AgreementMetric.AC1
-        assert metric_value(agreement) == 0.5
+        assert agreement.value == 0.5
         agreement.metric = AgreementMetric.IOU
-        assert metric_value(agreement) == 0.7
+        assert agreement.value == 0.7
 
 
 class TestBoxFeatures:

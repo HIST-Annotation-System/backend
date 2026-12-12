@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 from app.core.constants import NAME_MAX_LENGTH
 from app.models.base import Base, JsonType, NullableJsonType, str_enum
+from app.models.reannotation import ReannotationStatus
 from app.models.tag import TagDimension
 
 
@@ -56,6 +57,14 @@ class SegmentationStatus(enum.StrEnum):
     DONE = "done"
     FAILED = "failed"
     SKIPPED = "skipped"
+
+
+class HotspotStatus(enum.StrEnum):
+    """Where a hotspot is in the review: tagged means both importance and accuracy are set."""
+
+    UNTAGGED = "untagged"
+    TO_REANNOTATE = "to_reannotate"
+    REANNOTATED = "reannotated"
 
 
 class Hotspot(Base):
@@ -136,6 +145,22 @@ class Hotspot(Base):
 
     def dimension_tag(self, dimension: TagDimension) -> "Tag | None":
         return next((link.tag for link in self.tag_links if link.tag.dimension == dimension), None)
+
+    @property
+    def status(self) -> HotspotStatus:
+        """Reannotated, or tagged once both dimensions have a tag (a hotspot holds at most one per dimension)."""
+        if self.reannotated_at is not None:
+            return HotspotStatus.REANNOTATED
+        if all(self.dimension_tag(dimension) is not None for dimension in TagDimension):
+            return HotspotStatus.TO_REANNOTATE
+        return HotspotStatus.UNTAGGED
+
+    def reannotation_of(self, account_id: int) -> "HotspotReannotation | None":
+        return next((item for item in self.reannotations if item.account_id == account_id), None)
+
+    @property
+    def confirmed(self) -> list["HotspotReannotation"]:
+        return [item for item in self.reannotations if item.status == ReannotationStatus.CONFIRMED]
 
     @property
     def assessed_by(self) -> str | None:

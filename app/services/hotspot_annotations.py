@@ -212,7 +212,7 @@ class HotspotAnnotationService:
 
 def _require_editable(hotspot: Hotspot, annotation: HotspotAnnotation | None, user: Account) -> None:
     """Only an annotator who started, and has not confirmed, changes their own cells."""
-    own = next((item for item in hotspot.reannotations if item.account_id == user.id), None)
+    own = hotspot.reannotation_of(user.id)
     if own is None:
         raise ForbiddenError(REANNOTATION_NOT_STARTED)
     if own.status == ReannotationStatus.CONFIRMED:

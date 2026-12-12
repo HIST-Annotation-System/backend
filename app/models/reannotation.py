@@ -55,3 +55,10 @@ class HotspotAgreement(Base):
     metric: Mapped[AgreementMetric] = mapped_column(str_enum(AgreementMetric, length=8))
     threshold: Mapped[float] = mapped_column(Float)
     computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    @property
+    def value(self) -> float:
+        """The figure of the chosen metric."""
+        return {AgreementMetric.KAPPA: self.kappa, AgreementMetric.AC1: self.ac1, AgreementMetric.IOU: self.iou}[
+            self.metric
+        ]

@@ -15,6 +15,7 @@ from app.dependencies.services import (
     TagServiceDep,
     start_hotspot_batch,
 )
+from app.models.hotspot import HotspotStatus
 from app.schemas.annotations import AnnotationCreate, AnnotationRead, AnnotationUpdate
 from app.schemas.hotspots import (
     BoxFeatures,
@@ -26,14 +27,12 @@ from app.schemas.hotspots import (
     HotspotFolderWrite,
     HotspotRead,
     HotspotSort,
-    HotspotStatus,
     HotspotUpdate,
     SortOrder,
 )
 from app.schemas.reannotation import AgreementRead, AgreementSettings
 from app.schemas.tags import HotspotTagsBulk
 from app.services.hotspot_images import UPLOAD_MAX_BYTES
-from app.services.hotspot_reader import read_hotspot
 from app.services.slide_analysis import MEDIA_TYPE_JPEG
 
 HOTSPOT_ANNOTATIONS_EXPORT_FILENAME = "annotations_hotspot_{hotspot_id}.geojson"
@@ -145,13 +144,13 @@ def delete_hotspot(hotspot_id: uuid.UUID, service: HotspotServiceDep, _manager: 
 def add_hotspot_tag(hotspot_id: uuid.UUID, tag_id: int, service: TagServiceDep, user: CurrentUserDep) -> HotspotRead:
     """A core tag replaces the hotspot's tag of the same dimension."""
     (hotspot,) = service.tag_hotspots([hotspot_id], [tag_id], [], user)
-    return read_hotspot(hotspot, user)
+    return HotspotRead.of(hotspot, user)
 
 
 @router.delete("/hotspots/{hotspot_id}/tags/{tag_id}", response_model=HotspotRead)
 def remove_hotspot_tag(hotspot_id: uuid.UUID, tag_id: int, service: TagServiceDep, user: CurrentUserDep) -> HotspotRead:
     (hotspot,) = service.tag_hotspots([hotspot_id], [], [tag_id], user)
-    return read_hotspot(hotspot, user)
+    return HotspotRead.of(hotspot, user)
 
 
 @router.get("/hotspots/{hotspot_id}/image")

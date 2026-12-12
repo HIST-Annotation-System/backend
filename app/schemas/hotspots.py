@@ -6,7 +6,15 @@ from typing import Annotated, Self
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.core.constants import NAME_MAX_LENGTH, NAME_MIN_LENGTH
-from app.models.hotspot import HotspotBatchStatus, HotspotFeature, HotspotImageType, SegmentationStatus
+from app.models.account import Account
+from app.models.hotspot import (
+    Hotspot,
+    HotspotBatchStatus,
+    HotspotFeature,
+    HotspotImageType,
+    HotspotStatus,
+    SegmentationStatus,
+)
 from app.schemas.reannotation import ReannotationSummary
 from app.schemas.tags import TagRead
 
@@ -36,14 +44,6 @@ class HotspotSort(enum.StrEnum):
     OUTLINE_UNCERTAINTY = "outline_uncertainty"
     CLASS_UNCERTAINTY = "class_uncertainty"
     MODEL_UNCERTAINTY = "model_uncertainty"
-
-
-class HotspotStatus(enum.StrEnum):
-    """Where a hotspot is in the review: tagged means both importance and accuracy are set."""
-
-    UNTAGGED = "untagged"
-    TO_REANNOTATE = "to_reannotate"
-    REANNOTATED = "reannotated"
 
 
 class SortOrder(enum.StrEnum):
@@ -152,8 +152,8 @@ class HotspotRead(BaseModel):
     reannotated_at: datetime | None
     # Who set the latest importance/accuracy verdict.
     assessed_by: str | None
-    # Both set by app.services.hotspot_reader.read_hotspot.
-    status: HotspotStatus = HotspotStatus.UNTAGGED
+    status: HotspotStatus
+    # As the viewer sees it: set by `of`.
     reannotation: ReannotationSummary = ReannotationSummary()
     # Cells annotated by people; untouched model cells don't count.
     annotation_count: int
@@ -163,3 +163,8 @@ class HotspotRead(BaseModel):
     model_outline_confidence: float | None = None
     model_class_confidence: float | None = None
     created_at: datetime
+
+    @classmethod
+    def of(cls, hotspot: Hotspot, viewer: Account | None) -> Self:
+        """`viewer` is None for work done on nobody's behalf."""
+        return cls.model_validate(hotspot).model_copy(update={"reannotation": ReannotationSummary.of(hotspot, viewer)})

@@ -14,11 +14,11 @@ from app.models.hotspot import (
     Hotspot,
     HotspotAnnotation,
     HotspotFolder,
+    HotspotStatus,
 )
 from app.models.profile import AnnotatorProfile
 from app.models.slide import Slide, SlideStatus
 from app.models.tag import HotspotTag, Tag, TagDimension
-from app.schemas.hotspots import HotspotStatus
 
 
 class StatsRepository:

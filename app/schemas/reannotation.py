@@ -1,11 +1,15 @@
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, Self
 
 from pydantic import BaseModel, Field
 
 from app.models.organization import AgreementMetric
 from app.models.reannotation import ReannotationStatus
+
+if TYPE_CHECKING:
+    from app.models.account import Account
+    from app.models.hotspot import Hotspot
 
 
 class ReannotationSummary(BaseModel):
@@ -22,6 +26,21 @@ class ReannotationSummary(BaseModel):
     ac1: float | None = None
     # Jaccard index (IoU).
     iou: float | None = None
+
+    @classmethod
+    def of(cls, hotspot: "Hotspot", viewer: "Account | None") -> Self:
+        mine = hotspot.reannotation_of(viewer.id) if viewer is not None else None
+        agreement = hotspot.agreement
+        return cls(
+            my_status=mine.status if mine else None,
+            started_count=len(hotspot.reannotations),
+            confirmed_count=len(hotspot.confirmed),
+            metric=agreement.metric if agreement else None,
+            threshold=agreement.threshold if agreement else None,
+            kappa=agreement.kappa if agreement else None,
+            ac1=agreement.ac1 if agreement else None,
+            iou=agreement.iou if agreement else None,
+        )
 
 
 class ParticipantRead(BaseModel):

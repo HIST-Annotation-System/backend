@@ -16,7 +16,7 @@ from app.exceptions.errors import (
     NotFoundError,
 )
 from app.models.account import Account
-from app.models.hotspot import Hotspot, HotspotBatch, HotspotBatchStatus, HotspotFolder
+from app.models.hotspot import Hotspot, HotspotBatch, HotspotBatchStatus, HotspotFolder, HotspotStatus
 from app.models.priority_weight import PriorityComponent
 from app.models.slide import Slide
 from app.repositories.hotspots import HotspotRepository
@@ -30,7 +30,6 @@ from app.schemas.hotspots import (
     HotspotFolderRead,
     HotspotRead,
     HotspotSort,
-    HotspotStatus,
     HotspotUpdate,
     SortOrder,
 )
@@ -44,9 +43,7 @@ from app.services.hotspot_images import (
     encode_captured,
     render_thumbnail,
 )
-from app.services.hotspot_reader import hotspot_status, read_hotspot
 from app.services.priority import cell_count, cell_density, estimated_priorities
-from app.services.reannotation_read import metric_value
 from app.services.slide_analysis import MEDIA_TYPE_JPEG
 from app.services.slides import SlideService, require_slide
 from app.services.storage import ObjectStorage
@@ -90,8 +87,7 @@ def _disagreement(hotspot: Hotspot) -> float | None:
     agreement = hotspot.agreement
     if agreement is None:
         return None
-    value = metric_value(agreement)
-    return None if value is None else 1 - value
+    return 1 - agreement.value
 
 
 def _uncertainty(confidence: float | None) -> float | None:
@@ -196,7 +192,7 @@ class HotspotService:
         hotspots = [
             hotspot
             for hotspot in self._hotspots.list_hotspots(folder_id, slide_id)  # newest first
-            if (status is None or hotspot_status(hotspot) == status)
+            if (status is None or hotspot.status == status)
             and set(tag_ids) <= {link.tag_id for link in hotspot.tag_links}
         ]
         if sort != HotspotSort.CREATED_AT:
@@ -208,10 +204,10 @@ class HotspotService:
             hotspots = known + unknown
         elif order == SortOrder.ASC:
             hotspots.reverse()
-        return [read_hotspot(item, viewer) for item in hotspots]
+        return [HotspotRead.of(item, viewer) for item in hotspots]
 
     def get_hotspot(self, hotspot_id: uuid.UUID, viewer: Account | None = None) -> HotspotRead:
-        return read_hotspot(require_hotspot(self._hotspots, hotspot_id), viewer)
+        return HotspotRead.of(require_hotspot(self._hotspots, hotspot_id), viewer)
 
     def box_features(self, data: BoxFeaturesRequest) -> list[BoxFeatures]:
         """Descriptors of slide squares as a hotspot cut from each would get them, without saving anything.
@@ -318,7 +314,7 @@ class HotspotService:
             hotspot.folder_id = data.folder_id
         if data.name is not None:
             hotspot.name = data.name
-        return read_hotspot(self._hotspots.save(hotspot), user)
+        return HotspotRead.of(self._hotspots.save(hotspot), user)
 
     def delete_hotspot(self, hotspot_id: uuid.UUID) -> None:
         self._hotspots.delete(require_hotspot(self._hotspots, hotspot_id))
@@ -358,7 +354,7 @@ class HotspotService:
         self._storage.put_bytes(image_key, image.data, MEDIA_TYPES[image.image_type])
         self._storage.put_bytes(storage_keys.hotspot_thumbnail(hotspot.id), image.thumbnail, MEDIA_TYPE_JPEG)
         try:
-            return read_hotspot(self._hotspots.save(hotspot), None)
+            return HotspotRead.of(self._hotspots.save(hotspot), None)
         except Exception:
             self._storage.delete_prefix(storage_keys.hotspot_prefix(hotspot.id))
             raise
