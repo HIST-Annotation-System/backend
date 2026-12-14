@@ -1,23 +1,17 @@
-"""The auth endpoints end to end: a FastAPI app with the real routers, over the unit tests' SQLite database."""
+"""The auth endpoints end to end: a FastAPI app with the real routers, over the test database."""
 
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import bcrypt
 import pytest
 from conftest import Factory
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import Settings
-from app.dependencies.resources import get_resources
-from app.exceptions.errors import register_exception_handlers
 from app.models import Account, Role
 from app.models.account import RefreshToken
-from app.routers import auth, users
 from app.services.auth import REFRESH_REUSE_GRACE
 from app.services.login_throttle import LoginThrottle
 
@@ -27,18 +21,6 @@ PASSWORD = "correct horse battery"
 @pytest.fixture
 def throttle() -> LoginThrottle:
     return LoginThrottle(max_failures=3)
-
-
-@pytest.fixture
-def client(session_factory: sessionmaker[Session], settings: Settings, throttle: LoginThrottle) -> Iterator[TestClient]:
-    app = FastAPI()
-    register_exception_handlers(app)
-    app.include_router(auth.router, prefix="/api/v1/auth")
-    app.include_router(users.router, prefix="/api/v1/users")
-    resources = SimpleNamespace(settings=settings, session_factory=session_factory, login_throttle=throttle)
-    app.dependency_overrides[get_resources] = lambda: resources
-    with TestClient(app) as client:
-        yield client
 
 
 @pytest.fixture
@@ -152,6 +134,9 @@ class TestFirstLogin:
         assert client.post("/api/v1/auth/setup-profile", json=setup).status_code == 200
         assert client.get("/api/v1/users/").status_code == 200
         assert client.post("/api/v1/auth/refresh").status_code == 200
+
+        again = client.post("/api/v1/auth/setup-profile", json=setup)
+        assert (again.status_code, again.json()) == (400, {"detail": "Profile already set up"})
 
 
 class TestPasswordChange:

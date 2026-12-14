@@ -17,6 +17,7 @@ from app.exceptions.errors import StorageError, StorageObjectMissing
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
+    from mypy_boto3_s3.type_defs import ObjectTypeDef
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +25,8 @@ logger = logging.getLogger(__name__)
 PRESIGNED_URL_EXPIRATION_SECONDS = 3600
 STORAGE_UNAVAILABLE = "Object storage is unavailable."
 STORAGE_OBJECT_MISSING = "The file is not in object storage."
-# Generous enough that a single request covers a normal-sized bucket level; the browser pages via next_token.
-BROWSE_PAGE_SIZE = 500
+# The most keys S3 deletes in one request.
+DELETE_BATCH_SIZE = 1000
 
 
 @dataclass(frozen=True)
@@ -33,15 +34,6 @@ class StorageObject:
     key: str
     size: int
     last_modified: datetime
-
-
-@dataclass(frozen=True)
-class StoragePage:
-    """One level of a `list_objects` browse: subfolders (common prefixes) and objects."""
-
-    prefixes: list[str]
-    objects: list[StorageObject]
-    next_token: str | None
 
 
 @dataclass(frozen=True)
@@ -70,10 +62,6 @@ class ObjectStorage(Protocol):
 
     def get_bytes(self, key: str) -> bytes: ...
 
-    def list_objects(self, prefix: str, continuation_token: str | None) -> StoragePage: ...
-
-    def get_presigned_get_url(self, key: str) -> str: ...
-
     def iter_keys(self, prefix: str) -> Iterator[StorageObject]: ...
 
     def delete_objects(self, keys: Iterable[str]) -> None: ...
@@ -100,6 +88,13 @@ def _storage_errors() -> Generator[None]:
     except BotoCoreError as exc:
         logger.error("Object storage operation failed: %s", exc)
         raise StorageError(STORAGE_UNAVAILABLE) from exc
+
+
+def _objects(contents: Iterable[ObjectTypeDef], prefix: str) -> Iterator[StorageObject]:
+    for item in contents:
+        # A folder created in the S3 console is a zero-byte object named after the prefix itself.
+        if item["Key"] != prefix:
+            yield StorageObject(key=item["Key"], size=item["Size"], last_modified=item["LastModified"])
 
 
 def _create_client(settings: Settings, endpoint: str) -> S3Client:
@@ -185,56 +180,27 @@ class ObjectStorageService:
         with _storage_errors():
             return self._client.get_object(Bucket=self._bucket, Key=key)["Body"].read()
 
-    def list_objects(self, prefix: str, continuation_token: str | None) -> StoragePage:
-        with _storage_errors():
-            if continuation_token:
-                response = self._client.list_objects_v2(
-                    Bucket=self._bucket,
-                    Prefix=prefix,
-                    Delimiter="/",
-                    MaxKeys=BROWSE_PAGE_SIZE,
-                    ContinuationToken=continuation_token,
-                )
-            else:
-                response = self._client.list_objects_v2(
-                    Bucket=self._bucket, Prefix=prefix, Delimiter="/", MaxKeys=BROWSE_PAGE_SIZE
-                )
-            objects = [
-                StorageObject(key=item["Key"], size=item["Size"], last_modified=item["LastModified"])
-                for item in response.get("Contents", [])
-                # A folder created in the S3 console is a zero-byte object named after the prefix itself.
-                if item["Key"] != prefix
-            ]
-            prefixes = [item["Prefix"] for item in response.get("CommonPrefixes", [])]
-            next_token = response.get("NextContinuationToken") if response.get("IsTruncated") else None
-            return StoragePage(prefixes=prefixes, objects=objects, next_token=next_token)
-
-    def get_presigned_get_url(self, key: str) -> str:
-        with _storage_errors():
-            return self._presigner.generate_presigned_url(
-                ClientMethod="get_object",
-                Params={"Bucket": self._bucket, "Key": key},
-                ExpiresIn=PRESIGNED_URL_EXPIRATION_SECONDS,
-            )
-
     def iter_keys(self, prefix: str) -> Iterator[StorageObject]:
-        """Every object under `prefix`, at any depth (unlike the one-level `list_objects` browse)."""
+        """Every object under `prefix`, at any depth."""
         with _storage_errors():
             for page in self._client.get_paginator("list_objects_v2").paginate(Bucket=self._bucket, Prefix=prefix):
-                for item in page.get("Contents", []):
-                    # A folder created in the S3 console is a zero-byte object named after the prefix itself.
-                    if item["Key"] != prefix:
-                        yield StorageObject(key=item["Key"], size=item["Size"], last_modified=item["LastModified"])
+                yield from _objects(page.get("Contents", []), prefix)
 
     def delete_objects(self, keys: Iterable[str]) -> None:
-        """Best-effort: a failure on one key (e.g. a race with an in-flight download of it) is logged,
-        not raised, so cleanup never blocks the caller from deleting the record that owned the file.
-        """
-        for key in keys:
+        """Best-effort: a failure is logged, not raised, so cleanup never blocks the caller from deleting the record
+        that owned the files."""
+        keys = list(keys)
+        for start in range(0, len(keys), DELETE_BATCH_SIZE):
+            batch = keys[start : start + DELETE_BATCH_SIZE]
             try:
-                self._client.delete_object(Bucket=self._bucket, Key=key)
+                response = self._client.delete_objects(
+                    Bucket=self._bucket, Delete={"Objects": [{"Key": key} for key in batch], "Quiet": True}
+                )
             except (BotoCoreError, ClientError) as exc:
-                logger.warning("Failed to delete object %s: %s", key, exc)
+                logger.warning("Failed to delete %d object(s) from %s: %s", len(batch), batch[0], exc)
+                continue
+            for error in response.get("Errors", []):
+                logger.warning("Failed to delete object %s: %s", error.get("Key"), error.get("Message"))
 
     def delete_prefix(self, prefix: str) -> None:
         """Best-effort deletion of every object under `prefix`, like `delete_objects`.

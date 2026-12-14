@@ -32,7 +32,6 @@ UPLOAD_TOO_MANY_PIXELS = f"'{{filename}}' has more than {UPLOAD_MAX_PIXELS:,} pi
 
 FORMAT_TYPES = {PIL_FORMAT_PNG: HotspotImageType.PNG, PIL_FORMAT_JPEG: HotspotImageType.JPEG}
 MEDIA_TYPES = {HotspotImageType.PNG: MEDIA_TYPE_PNG, HotspotImageType.JPEG: MEDIA_TYPE_JPEG}
-EXTENSIONS = {HotspotImageType.PNG: "png", HotspotImageType.JPEG: "jpg"}
 
 
 @dataclass(frozen=True)

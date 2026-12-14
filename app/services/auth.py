@@ -10,14 +10,19 @@ import fastapi
 from jose import JWTError, jwt
 
 from app.core.config import Settings
-from app.core.constants import ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE
+from app.core.constants import ACCESS_TOKEN_COOKIE, API_PREFIX, REFRESH_TOKEN_COOKIE
+from app.exceptions.errors import TooManyRequestsError, UnauthorizedError
 from app.models.account import Account, RefreshToken
 from app.repositories.accounts import AccountRepository, RefreshTokenRepository
+from app.services.login_throttle import LoginThrottle
 
 # A token presented again this soon after it was rotated is taken as two requests racing with the same cookie (two
 # tabs refreshing at once), not as theft: the late one is refused, but the account's sessions are left alone. Its tab
 # then finds the new cookies the winner received, since tabs share them.
 REFRESH_REUSE_GRACE = timedelta(seconds=60)
+TOO_MANY_LOGIN_ATTEMPTS = "Too many failed sign-in attempts, try again later"
+TOO_MANY_LOGIN_ATTEMPTS_CODE = "too_many_login_attempts"
+INVALID_CREDENTIALS = "Invalid credentials"
 
 
 @cache
@@ -44,11 +49,6 @@ def hash_refresh_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def _as_utc(value: datetime) -> datetime:
-    # SQLite (the unit tests) returns naive datetimes; PostgreSQL returns aware ones.
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-
-
 class AuthService:
     def __init__(self, settings: Settings, account_repo: AccountRepository, refresh_token_repo: RefreshTokenRepository):
         self.settings = settings
@@ -68,6 +68,26 @@ class AuthService:
             self.verify_password(password, _dummy_password_hash())
             return None
         return account if self.verify_password(password, account.hashed_password) else None
+
+    def login(self, username: str, password: str, throttle: LoginThrottle) -> Account:
+        """The account signing in; refused while `throttle` holds the username back after failed attempts."""
+        retry_after = throttle.retry_after(username)
+        if retry_after is not None:
+            raise TooManyRequestsError(TOO_MANY_LOGIN_ATTEMPTS, retry_after, TOO_MANY_LOGIN_ATTEMPTS_CODE)
+        account = self.authenticate(username, password)
+        if account is None:
+            throttle.record_failure(username)
+            raise UnauthorizedError(INVALID_CREDENTIALS)
+        throttle.record_success(username)
+        return account
+
+    def start_session(self, response: "fastapi.Response", account: Account) -> str:
+        """Sets the cookies of a new session for `account`; returns its access token. An account still on its
+        temporary password gets no refresh token: one short session, enough to set up its profile."""
+        access_token = self.create_access_token(account.id, account.role.value)
+        refresh_token = None if account.is_first_login else self.create_refresh_token(account.id)
+        self.set_token_cookies(response, access_token, refresh_token)
+        return access_token
 
     def create_access_token(self, subject: int, role: str) -> str:
         expire = datetime.now(UTC) + timedelta(minutes=self.settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -95,15 +115,15 @@ class AuthService:
         token_hash = hash_refresh_token(token)
         claimed = self.refresh_token_repo.claim(token_hash, now)
         if claimed is not None:
-            if _as_utc(claimed.expires_at) <= now:
+            if claimed.expires_at <= now:
                 return RefreshResult(RefreshOutcome.INVALID)
             account = self.account_repo.get_by_id(claimed.account_id)
             return RefreshResult(RefreshOutcome.ROTATED, account) if account else RefreshResult(RefreshOutcome.INVALID)
 
         existing = self.refresh_token_repo.get_by_hash(token_hash)
-        if existing is None or existing.revoked_at is None or _as_utc(existing.expires_at) <= now:
+        if existing is None or existing.revoked_at is None or existing.expires_at <= now:
             return RefreshResult(RefreshOutcome.INVALID)
-        if now - _as_utc(existing.revoked_at) <= REFRESH_REUSE_GRACE:
+        if now - existing.revoked_at <= REFRESH_REUSE_GRACE:
             return RefreshResult(RefreshOutcome.INVALID)
         self.refresh_token_repo.revoke_all(existing.account_id, now)
         return RefreshResult(RefreshOutcome.REUSED)
@@ -130,7 +150,7 @@ class AuthService:
     @property
     def refresh_cookie_path(self) -> str:
         # Only the auth endpoints read it, so the browser doesn't send it with every other request.
-        return f"{self.settings.API_V1_STR}/auth"
+        return f"{API_PREFIX}/auth"
 
     def set_token_cookies(
         self, response: "fastapi.Response", access_token: str, refresh_token: str | None = None
@@ -142,7 +162,6 @@ class AuthService:
         if refresh_token:
             refresh_max_age = int(timedelta(days=self.settings.REFRESH_TOKEN_EXPIRE_DAYS).total_seconds())
             self._set_cookie(response, REFRESH_TOKEN_COOKIE, refresh_token, refresh_max_age, self.refresh_cookie_path)
-            self._delete_legacy_refresh_cookie(response)
 
     def _set_cookie(self, response: "fastapi.Response", key: str, value: str, max_age: int, path: str) -> None:
         response.set_cookie(
@@ -158,10 +177,3 @@ class AuthService:
     def clear_token_cookies(self, response: "fastapi.Response") -> None:
         response.delete_cookie(ACCESS_TOKEN_COOKIE, path="/")
         response.delete_cookie(REFRESH_TOKEN_COOKIE, path=self.refresh_cookie_path)
-        self._delete_legacy_refresh_cookie(response)
-
-    @staticmethod
-    def _delete_legacy_refresh_cookie(response: "fastapi.Response") -> None:
-        # Refresh cookies used to be set on "/". A browser holding one would send it alongside the new one, and the
-        # server would read the stale one: remove it whenever a new one is set.
-        response.delete_cookie(REFRESH_TOKEN_COOKIE, path="/")

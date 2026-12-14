@@ -37,7 +37,7 @@ def annotation(kind: AnnotationKind, geometry: dict[str, Any], cell_type_id: int
 def triangle_curve(kind: str = "corner") -> CurveGeometry:
     return CurveGeometry(
         points=[
-            CurvePoint(type=kind, point=(10, 10), in_handle=(5, 10), out_handle=(15, 10)),  # type: ignore[arg-type]
+            CurvePoint(type=kind, point=(10, 10), in_handle=(5, 10), out_handle=(15, 10)),
             CurvePoint(type="corner", point=(50, 10)),
             CurvePoint(type="corner", point=(30, 40)),
         ]
@@ -91,6 +91,10 @@ class TestCurves:
         geometry, curve = fit_shape_to_bounds(ignored, triangle_curve(), 100, 100)
         assert curve is not None and len(curve["points"]) == 3
         assert shape(geometry).area == pytest.approx(600)
+
+    def test_fit_shape_needs_a_polygon_or_a_curve(self) -> None:
+        with pytest.raises(InvalidInputError, match="polygon or a curve"):
+            fit_shape_to_bounds(None, None, 10, 10)
 
     def test_fit_shape_clamps_a_curve_that_leaves_the_image(self) -> None:
         _, curve = fit_shape_to_bounds(None, triangle_curve(), 40, 30)

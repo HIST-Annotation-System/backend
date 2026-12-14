@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-from app.core.config import Settings, parse_cors
+from app.core.config import Settings
 from app.core.http_cache import etag_json_response, parse_if_match
 from app.core.logging import JsonFormatter, request_id_var
 from app.exceptions.errors import (
@@ -69,25 +69,9 @@ class TestEtagJsonResponse:
 
 
 class TestConfig:
-    @pytest.mark.parametrize(
-        ("value", "expected"),
-        [
-            ("http://a, http://b", ["http://a", "http://b"]),
-            ("http://a", ["http://a"]),
-            ('["http://a"]', '["http://a"]'),
-            (["http://a"], ["http://a"]),
-        ],
-    )
-    def test_parse_cors(self, value: Any, expected: Any) -> None:
-        assert parse_cors(value) == expected
-
-    def test_parse_cors_rejects_other_types(self) -> None:
-        with pytest.raises(ValueError):
-            parse_cors(42)
-
     def test_database_url_is_built_from_parts(self) -> None:
         settings = Settings(
-            _env_file=None,  # type: ignore[call-arg]
+            _env_file=None,
             BUCKET_ENDPOINT="e",
             BUCKET_ACCESS_KEY="a",
             BUCKET_SECRET_KEY="s",
@@ -100,15 +84,8 @@ class TestConfig:
             POSTGRES_DB="wsi",
             JWT_SECRET="x",
             JWT_ALGORITHM="HS256",
-            ADMIN_USERNAME="admin",
-            ADMIN_PASSWORD="admin",
-            BACKEND_CORS_ORIGINS="http://localhost:5173,http://127.0.0.1:5173",
         )
-        assert str(settings.DATABASE_URL) == "postgresql+psycopg://user:pw@db:6543/wsi"
-        assert [str(origin).rstrip("/") for origin in settings.BACKEND_CORS_ORIGINS] == [
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-        ]
+        assert settings.DATABASE_URL.render_as_string(hide_password=False) == "postgresql+psycopg://user:pw@db:6543/wsi"
 
 
 class TestErrors:

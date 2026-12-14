@@ -1,11 +1,14 @@
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, Result, delete, select, update
+from sqlalchemy import CursorResult, Result, Select, delete, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.account import Account, RefreshToken
-from app.models.profile import AnnotatorProfile
+
+
+def _with_profile() -> Select[Account]:
+    return select(Account).options(joinedload(Account.profile))
 
 
 class AccountRepository:
@@ -13,39 +16,13 @@ class AccountRepository:
         self._session = session
 
     def get_by_username(self, username: str) -> Account | None:
-        return (
-            self._session.execute(
-                select(Account)
-                .options(
-                    joinedload(Account.profile).joinedload(AnnotatorProfile.categories),
-                )
-                .where(Account.username == username)
-            )
-            .unique()
-            .scalar_one_or_none()
-        )
+        return self._session.execute(_with_profile().where(Account.username == username)).unique().scalar_one_or_none()
 
     def get_by_id(self, account_id: int) -> Account | None:
-        return (
-            self._session.execute(
-                select(Account)
-                .options(
-                    joinedload(Account.profile).joinedload(AnnotatorProfile.categories),
-                )
-                .where(Account.id == account_id)
-            )
-            .unique()
-            .scalar_one_or_none()
-        )
+        return self._session.execute(_with_profile().where(Account.id == account_id)).unique().scalar_one_or_none()
 
     def get_all(self, organization_id: int | None = None) -> list[Account]:
-        statement = (
-            select(Account)
-            .options(
-                joinedload(Account.profile).joinedload(AnnotatorProfile.categories),
-            )
-            .order_by(Account.username)
-        )
+        statement = _with_profile().order_by(Account.username)
         if organization_id is not None:
             statement = statement.where(Account.organization_id == organization_id)
         return list(self._session.execute(statement).scalars().unique().all())
@@ -88,13 +65,7 @@ class RefreshTokenRepository:
 
         One conditional UPDATE, so of two requests presenting the same token at once only one gets it: in PostgreSQL
         the second waits for the first's row lock and then finds the token revoked."""
-        claimed = self._session.execute(
-            update(RefreshToken)
-            .where(RefreshToken.token_hash == token_hash, RefreshToken.revoked_at.is_(None))
-            .values(revoked_at=now)
-            .execution_options(synchronize_session=False)
-        )
-        if _rows(claimed) != 1:
+        if not self.revoke(token_hash, now):
             return None
         return self.get_by_hash(token_hash)
 

@@ -25,7 +25,6 @@ from app.services.annotations import (
     fit_shape_to_bounds,
     merge_excluded_areas,
 )
-from app.services.hotspot_reader import RATING_MANAGER_ROLES
 from app.services.hotspots import require_hotspot
 
 HOTSPOT_ANNOTATION_NOT_FOUND = "Annotation {annotation_id} does not exist on this hotspot."
@@ -46,11 +45,11 @@ class HotspotAnnotationService:
         self._cell_types = cell_types
 
     def list_annotations(self, hotspot_id: uuid.UUID, viewer: Account) -> list[AnnotationRead]:
-        """On a hotspot in layers, an annotator sees the model's cells and their own, an administrator everything.
+        """An annotator sees the model's cells and their own, an administrator everything.
 
         Other people's copies of model cells they have not changed are left out: they only repeat the model's cells.
         """
-        hotspot = require_hotspot(self._hotspots, hotspot_id)
+        require_hotspot(self._hotspots, hotspot_id)
         annotations = self._hotspots.list_annotations(hotspot_id)
         model_cells = {item.id: item for item in annotations if item.source == AnnotationSource.MODEL}
         untouched = {
@@ -59,7 +58,7 @@ class HotspotAnnotationService:
             if item.origin_id is not None and _is_untouched(item, model_cells.get(item.origin_id))
         }
         annotations = [item for item in annotations if item.id not in untouched or item.created_by_id == viewer.id]
-        if hotspot.layered and viewer.role not in RATING_MANAGER_ROLES:
+        if not viewer.role.is_manager:
             annotations = [
                 item for item in annotations if item.source == AnnotationSource.MODEL or item.created_by_id == viewer.id
             ]
@@ -212,10 +211,8 @@ class HotspotAnnotationService:
 
 
 def _require_editable(hotspot: Hotspot, annotation: HotspotAnnotation | None, user: Account) -> None:
-    """On a hotspot in layers: only an annotator who started, and has not confirmed, changes their own cells."""
-    if not hotspot.layered:
-        return
-    own = next((item for item in hotspot.reannotations if item.account_id == user.id), None)
+    """Only an annotator who started, and has not confirmed, changes their own cells."""
+    own = hotspot.reannotation_of(user.id)
     if own is None:
         raise ForbiddenError(REANNOTATION_NOT_STARTED)
     if own.status == ReannotationStatus.CONFIRMED:

@@ -44,14 +44,11 @@ class OrganizationRepository:
         )
 
     def save(self, organization: Organization) -> Organization:
-        self._session.add(organization)
-        try:
-            self._session.commit()
-        except Exception:
-            self._session.rollback()
-            raise
+        # A savepoint, so a unique violation leaves the session usable and the caller can turn it into an API error.
+        with self._session.begin_nested():
+            self._session.add(organization)
         return organization
 
     def delete(self, organization: Organization) -> None:
         self._session.delete(organization)
-        self._session.commit()
+        self._session.flush()

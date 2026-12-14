@@ -1,7 +1,7 @@
 """Add User Management
 
 Revision ID: 0d79d343260b
-Revises: 0002_seed_annotation_classes
+Revises: 0003_add_slide_ingest_progress
 Create Date: 2026-09-16 16:51:48.008284
 
 """

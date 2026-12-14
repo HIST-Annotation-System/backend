@@ -10,11 +10,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.core.celery_app import build_celery_app
-from app.core.config import settings
+from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.services.segmentation import TASK_SAVE_RESULT, SegmentationResultService
 from app.services.storage import ObjectStorageService
 
+settings = get_settings()
 configure_logging(settings.LOG_LEVEL)
 
 celery_app = build_celery_app(settings)
@@ -22,7 +23,7 @@ celery_app = build_celery_app(settings)
 
 @lru_cache(maxsize=1)
 def _service() -> SegmentationResultService:
-    engine = create_engine(str(settings.DATABASE_URL), pool_pre_ping=True)
+    engine = create_engine(settings.DATABASE_URL, pool_pre_ping=True)
     # Committed entities stay readable while the result is logged.
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     return SegmentationResultService(factory, ObjectStorageService(settings))

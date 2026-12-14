@@ -3,9 +3,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from app.models.account import Role
-from app.models.hotspot import AnnotationKind, AnnotationSource, Hotspot, HotspotAnnotation
+from app.models.hotspot import AnnotationKind, AnnotationSource, Hotspot, HotspotAnnotation, HotspotStatus
 from app.repositories.stats import StatsRepository
-from app.schemas.hotspots import HotspotStatus
 from app.schemas.stats import (
     AccountCounts,
     AnnotatorLoad,
@@ -51,7 +50,7 @@ class StatsService:
             slides=[SlideStatusCount(status=status, count=count) for status, count, _ in slides],
             slides_total_bytes=sum(size or 0 for _, _, size in slides),
             accounts=AccountCounts(
-                admins=sum(1 for account in accounts if account.role in (Role.ADMIN, Role.ORG_ADMIN)),
+                admins=sum(1 for account in accounts if account.role.is_manager),
                 annotators=sum(1 for account in accounts if account.role == Role.ANNOTATOR),
                 pending_first_login=sum(1 for account in accounts if account.is_first_login),
             ),

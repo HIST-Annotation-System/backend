@@ -2,10 +2,11 @@ import hashlib
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import ConfigDict, Field, computed_field
 
 from app.core.constants import NAME_MAX_LENGTH, NAME_MIN_LENGTH
 from app.models.slide import SlideStatus
+from app.schemas.base import Schema
 
 REGION_MAX_SIZE = 2048
 SLIDE_VERSION_LENGTH = 16
@@ -20,7 +21,7 @@ def slide_version(name: str) -> str:
     return hashlib.sha256(name.encode()).hexdigest()[:SLIDE_VERSION_LENGTH]
 
 
-class Offset(BaseModel):
+class Offset(Schema):
     x: int
     y: int
 
@@ -30,7 +31,7 @@ class Rect(Offset):
     height: int
 
 
-class SlideRead(BaseModel):
+class SlideRead(Schema):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -64,11 +65,11 @@ class SlideDetail(SlideRead):
     properties: dict[str, str]
 
 
-class SlideRenameRequest(BaseModel):
+class SlideRenameRequest(Schema):
     name: str = Field(min_length=NAME_MIN_LENGTH, max_length=NAME_MAX_LENGTH)
 
 
-class RegionQuery(BaseModel):
+class RegionQuery(Schema):
     """A level-0 rectangle to export, scaled down so its longer side is at most `max_size` pixels."""
 
     x: int = Field(ge=0)

@@ -193,11 +193,6 @@ class TestCookies:
         assert f"Max-Age={settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60}" in access
         assert f"Max-Age={settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400}" in refresh
 
-    def test_a_refresh_cookie_left_on_the_old_path_is_removed(self, auth: AuthService) -> None:
-        response = Response()
-        auth.set_token_cookies(response, "acc", "ref")
-        assert "Max-Age=0" in self.cookies(response)[("refresh_token", "/")]
-
     def test_cookies_are_https_only_where_configured(self, auth: AuthService, settings: Settings) -> None:
         keys = [("access_token", "/"), ("refresh_token", "/api/v1/auth")]
         response = Response()
@@ -219,5 +214,5 @@ class TestCookies:
         response = Response()
         auth.clear_token_cookies(response)
         cookies = self.cookies(response)
-        assert set(cookies) == {("access_token", "/"), ("refresh_token", "/api/v1/auth"), ("refresh_token", "/")}
+        assert set(cookies) == {("access_token", "/"), ("refresh_token", "/api/v1/auth")}
         assert all("Max-Age=0" in cookie for cookie in cookies.values())

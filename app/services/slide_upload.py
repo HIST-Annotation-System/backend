@@ -3,8 +3,6 @@ import uuid
 from collections.abc import Sequence
 from pathlib import PurePosixPath
 
-from sqlalchemy.exc import IntegrityError
-
 from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError
 from app.models.account import Account, Role
 from app.models.slide import Slide, SlideStatus
@@ -16,12 +14,12 @@ from app.schemas.upload import (
     UploadedPart,
     UploadedPartsResponse,
 )
+from app.services import storage_keys
 from app.services.slide_files import list_folder_members
 from app.services.slide_formats import validate_slide_members, validate_upload_name
-from app.services.slides import SLIDE_OBJECTS_PREFIX, SLIDE_OBJECTS_ROOT, require_slide
+from app.services.slides import require_slide
 from app.services.storage import ObjectStorage
 
-SLIDE_OBJECT_KEY = SLIDE_OBJECTS_PREFIX + "{filename}"
 UNSAFE_FILENAME_CHARACTERS = r"[^A-Za-z0-9._-]+"
 DEFAULT_FILENAME_STEM = "slide"
 SLIDE_NOT_UPLOADING = "Slide {slide_id} is not accepting uploads."
@@ -61,7 +59,7 @@ class SlideUploadService:
 
         slide_id = uuid.uuid4()
         safe_stem = re.sub(UNSAFE_FILENAME_CHARACTERS, "_", stem).strip("._")[:200] or DEFAULT_FILENAME_STEM
-        storage_key = SLIDE_OBJECT_KEY.format(slide_id=slide_id, filename=f"{safe_stem}{suffix}")
+        storage_key = storage_keys.slide_object(slide_id, f"{safe_stem}{suffix}")
         upload_id = self._storage.create_multipart_upload(storage_key)
         self._slides.save(
             Slide(
@@ -135,8 +133,8 @@ class SlideUploadService:
         Idempotent: importing the same key again (also by two admins at once) returns the existing
         slide and False instead of creating a second one.
         """
-        if key.startswith(SLIDE_OBJECTS_ROOT):
-            raise InvalidInputError(RESERVED_STORAGE_PREFIX.format(prefix=SLIDE_OBJECTS_ROOT))
+        if key.startswith(storage_keys.SLIDES_ROOT):
+            raise InvalidInputError(RESERVED_STORAGE_PREFIX.format(prefix=storage_keys.SLIDES_ROOT))
         self._slides.lock_imports()
         # Deleting a slide deletes its objects, so no two slides may share any.
         existing = self._slides.find_overlapping_storage_key(key)
@@ -155,26 +153,18 @@ class SlideUploadService:
             name, file_size = stem or original, self._storage.head_size(key)
 
         slide_id = uuid.uuid4()
-        try:
-            self._slides.save(
-                Slide(
-                    id=slide_id,
-                    name=name,
-                    original_filename=original,
-                    storage_key=key,
-                    file_size_bytes=file_size,
-                    status=SlideStatus.PROCESSING,
-                    uploaded_by_id=uploaded_by_id,
-                    organization_id=organization_id,
-                )
+        self._slides.save(
+            Slide(
+                id=slide_id,
+                name=name,
+                original_filename=original,
+                storage_key=key,
+                file_size_bytes=file_size,
+                status=SlideStatus.PROCESSING,
+                uploaded_by_id=uploaded_by_id,
+                organization_id=organization_id,
             )
-        except IntegrityError:
-            # The unique storage key caught a concurrent import the lock didn't (e.g. an older API instance).
-            self._slides.rollback()
-            existing = self._slides.get_by_storage_key(key)
-            if existing is None:
-                raise
-            return existing.id, False
+        )
         return slide_id, True
 
     def _uploading_slide(self, slide_id: uuid.UUID, *, for_update: bool = False) -> Slide:

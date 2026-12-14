@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import Factory
@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.models import Role
 from app.models.slide import Slide, SlideStatus
 from app.models.tag import HotspotTag, TagDimension
-from app.repositories.stats import StatsRepository, _as_date
+from app.repositories.stats import StatsRepository
 from app.services.stats import ACTIVITY_DAYS, StatsService
 
 NOW = datetime(2026, 3, 10, 12, tzinfo=UTC)
@@ -16,11 +16,6 @@ NOW = datetime(2026, 3, 10, 12, tzinfo=UTC)
 @pytest.fixture
 def service(session: Session) -> StatsService:
     return StatsService(StatsRepository(session))
-
-
-def test_as_date_accepts_dates_and_iso_text() -> None:
-    assert _as_date("2026-03-10") == date(2026, 3, 10)
-    assert _as_date(date(2026, 3, 10)) == date(2026, 3, 10)
 
 
 def test_empty_database(service: StatsService) -> None:

@@ -3,14 +3,23 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 from app.core.constants import NAME_MAX_LENGTH, NAME_MIN_LENGTH
-from app.models.hotspot import HotspotBatchStatus, HotspotFeature, HotspotImageType, SegmentationStatus
+from app.models.account import Account
+from app.models.hotspot import (
+    Hotspot,
+    HotspotBatchStatus,
+    HotspotFeature,
+    HotspotImageType,
+    HotspotStatus,
+    SegmentationStatus,
+)
+from app.schemas.base import Schema
 from app.schemas.reannotation import ReannotationSummary
 from app.schemas.tags import TagRead
 
-HOTSPOT_UPDATE_EMPTY = "Provide name, folder_id and/or reannotated."
+HOTSPOT_UPDATE_EMPTY = "Provide name and/or folder_id."
 DUPLICATE_BOXES = "Each box may be listed only once."
 HOTSPOT_BATCH_MAX_BOXES = 100
 
@@ -38,20 +47,12 @@ class HotspotSort(enum.StrEnum):
     MODEL_UNCERTAINTY = "model_uncertainty"
 
 
-class HotspotStatus(enum.StrEnum):
-    """Where a hotspot is in the review: tagged means both importance and accuracy are set."""
-
-    UNTAGGED = "untagged"
-    TO_REANNOTATE = "to_reannotate"
-    REANNOTATED = "reannotated"
-
-
 class SortOrder(enum.StrEnum):
     ASC = "asc"
     DESC = "desc"
 
 
-class HotspotFolderWrite(BaseModel):
+class HotspotFolderWrite(Schema):
     name: Name
 
 
@@ -60,12 +61,7 @@ class HotspotFolderCreate(HotspotFolderWrite):
     organization_id: int | None = None
 
 
-class ConfidenceRescoreRead(BaseModel):
-    # Hotspots of the folder sent to the model again for its confidence (those it has segmented).
-    queued: int
-
-
-class HotspotFolderRead(BaseModel):
+class HotspotFolderRead(Schema):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -78,7 +74,7 @@ class HotspotFolderRead(BaseModel):
 BoxCorner = tuple[Annotated[int, Field(ge=0)], Annotated[int, Field(ge=0)]]
 
 
-class HotspotBatchCreate(BaseModel):
+class HotspotBatchCreate(Schema):
     """Fixed-size slide squares to cut out into hotspots, each named `{name_prefix} ({x}, {y})`."""
 
     # Chosen by the client, so a retried request does not start the batch twice.
@@ -96,21 +92,21 @@ class HotspotBatchCreate(BaseModel):
         return self
 
 
-class BoxFeaturesRequest(BaseModel):
+class BoxFeaturesRequest(Schema):
     """Slide squares whose image descriptors to compute before they are cut out (repeated corners are fine)."""
 
     slide_id: uuid.UUID
     boxes: list[BoxCorner] = Field(min_length=1, max_length=HOTSPOT_BATCH_MAX_BOXES)
 
 
-class BoxFeatures(BaseModel):
+class BoxFeatures(Schema):
     x: int
     y: int
     # The same descriptors a hotspot cut from this square gets (see app.services.hotspot_features).
     features: dict[str, float]
 
 
-class HotspotBatchRead(BaseModel):
+class HotspotBatchRead(Schema):
     id: uuid.UUID
     slide_id: uuid.UUID
     slide_name: str
@@ -123,19 +119,18 @@ class HotspotBatchRead(BaseModel):
     created_at: datetime
 
 
-class HotspotUpdate(BaseModel):
+class HotspotUpdate(Schema):
     name: Name | None = None
     folder_id: uuid.UUID | None = None
-    reannotated: bool | None = None
 
     @model_validator(mode="after")
     def _require_change(self) -> Self:
-        if self.name is None and self.folder_id is None and self.reannotated is None:
+        if self.name is None and self.folder_id is None:
             raise ValueError(HOTSPOT_UPDATE_EMPTY)
         return self
 
 
-class HotspotRead(BaseModel):
+class HotspotRead(Schema):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -158,8 +153,8 @@ class HotspotRead(BaseModel):
     reannotated_at: datetime | None
     # Who set the latest importance/accuracy verdict.
     assessed_by: str | None
-    # Both set by app.services.hotspot_reader.read_hotspot.
-    status: HotspotStatus = HotspotStatus.UNTAGGED
+    status: HotspotStatus
+    # As the viewer sees it: set by `of`.
     reannotation: ReannotationSummary = ReannotationSummary()
     # Cells annotated by people; untouched model cells don't count.
     annotation_count: int
@@ -168,6 +163,9 @@ class HotspotRead(BaseModel):
     # The model's confidence averaged over its cells, 0..1; null until it has reported it.
     model_outline_confidence: float | None = None
     model_class_confidence: float | None = None
-    # A rescore of that confidence was asked for and has not come back yet.
-    confidence_pending: bool = False
     created_at: datetime
+
+    @classmethod
+    def of(cls, hotspot: Hotspot, viewer: Account | None) -> Self:
+        """`viewer` is None for work done on nobody's behalf."""
+        return cls.model_validate(hotspot).model_copy(update={"reannotation": ReannotationSummary.of(hotspot, viewer)})

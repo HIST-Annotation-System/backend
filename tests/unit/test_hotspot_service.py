@@ -7,11 +7,11 @@ import pytest
 from conftest import Factory, MemoryStorage
 from PIL import Image
 from pydantic import ValidationError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.models import Hotspot, Role
-from app.models.hotspot import HotspotBatch, HotspotBatchStatus, HotspotFeature, SegmentationStatus
+from app.models.hotspot import HotspotBatch, HotspotBatchStatus, HotspotFeature, HotspotStatus, SegmentationStatus
 from app.models.organization import AgreementMetric
 from app.models.reannotation import HotspotAgreement
 from app.models.slide import Slide, SlideStatus
@@ -19,16 +19,17 @@ from app.models.tag import TagDimension
 from app.repositories.hotspots import HotspotRepository
 from app.repositories.priority_weights import PriorityWeightRepository
 from app.repositories.slides import SlideRepository
-from app.schemas.hotspots import HotspotBatchCreate, HotspotSort, HotspotStatus, HotspotUpdate, SortOrder
-from app.services.hotspot_reader import hotspot_status
-from app.services.hotspots import (
-    BATCH_INTERRUPTED,
-    HOTSPOT_BOX_SIZE,
-    HOTSPOT_THUMBNAIL_KEY,
-    HotspotService,
-    fail_interrupted_batches,
+from app.schemas.hotspots import (
+    BoxFeaturesRequest,
+    HotspotBatchCreate,
+    HotspotSort,
+    HotspotUpdate,
+    SortOrder,
 )
-from app.services.reannotation_read import full_name_of, metric_value
+from app.services.hotspots import (
+    HOTSPOT_BOX_SIZE,
+    HotspotService,
+)
 
 ALL_FEATURES = {feature.value: 0.0 for feature in HotspotFeature}
 
@@ -115,6 +116,8 @@ class TestFolders:
     def test_deleting_a_folder_deletes_its_hotspots_images(self, world: World) -> None:
         hotspot = world.hotspot()
         world.service.delete_folder(world.folder.id)
+        assert world.storage.deleted_prefixes == []  # not before the commit
+        world.session.commit()
         assert world.storage.deleted_prefixes == [f"hotspots/{hotspot.id}/"]
 
     def test_folders_of_other_organizations_are_invisible(self, world: World) -> None:
@@ -141,14 +144,6 @@ class TestListing:
         assert [h.id for h in desc] == [high.id, low.id, unknown.id]
         assert [h.id for h in asc] == [low.id, high.id, unknown.id]
 
-    def test_missing_features_are_computed_from_the_thumbnail(self, world: World) -> None:
-        hotspot = world.hotspot(features=None)
-        buffer = io.BytesIO()
-        Image.new("RGB", (16, 16), "white").save(buffer, format="JPEG")
-        world.storage.objects[HOTSPOT_THUMBNAIL_KEY.format(hotspot_id=hotspot.id)] = buffer.getvalue()
-        [read] = world.service.list_hotspots(None)
-        assert read.features is not None and set(read.features) == set(ALL_FEATURES)
-
     def test_filter_by_status_and_tags(self, world: World) -> None:
         user = world.factory.account(Role.ADMIN)
         important = world.factory.tag("Important", 10, TagDimension.IMPORTANCE)
@@ -160,8 +155,8 @@ class TestListing:
         TagService(TagRepository(world.session), HotspotRepository(world.session)).tag_hotspots(
             [tagged.id], add=[important.id, right.id], remove=[], user=user
         )
-        assert hotspot_status(tagged) == HotspotStatus.TO_REANNOTATE
-        assert hotspot_status(untagged) == HotspotStatus.UNTAGGED
+        assert tagged.status == HotspotStatus.TO_REANNOTATE
+        assert untagged.status == HotspotStatus.UNTAGGED
         ids = lambda **kw: [h.id for h in world.service.list_hotspots(None, **kw)]  # noqa: E731
         assert ids(status=HotspotStatus.TO_REANNOTATE) == [tagged.id]
         assert ids(status=HotspotStatus.UNTAGGED) == [untagged.id]
@@ -169,7 +164,7 @@ class TestListing:
         assert ids(sort=HotspotSort.SCORE) == [tagged.id, untagged.id]
 
     def test_reannotated_status_wins(self, world: World) -> None:
-        assert hotspot_status(world.hotspot(reannotated_at=datetime.now(UTC))) == HotspotStatus.REANNOTATED
+        assert world.hotspot(reannotated_at=datetime.now(UTC)).status == HotspotStatus.REANNOTATED
 
     def test_sort_by_disagreement_uses_the_agreement_metric(self, world: World) -> None:
         agree, disagree, unknown = world.hotspot(3), world.hotspot(2), world.hotspot(1)
@@ -178,6 +173,7 @@ class TestListing:
                 HotspotAgreement(
                     hotspot_id=agree.id,
                     kappa=0.9,
+                    ac1=0.9,
                     iou=0.1,
                     per_annotator={},
                     metric=AgreementMetric.KAPPA,
@@ -186,6 +182,7 @@ class TestListing:
                 HotspotAgreement(
                     hotspot_id=disagree.id,
                     kappa=0.9,
+                    ac1=0.9,
                     iou=0.2,
                     per_annotator={},
                     metric=AgreementMetric.IOU,
@@ -230,15 +227,15 @@ class TestUpdateAndDelete:
         assert (read.name, read.folder_id) == ("Renamed", other_folder.id)
 
     def test_annotators_cannot_rename_or_move(self, world: World) -> None:
-        hotspot = world.hotspot(layered=False)
+        hotspot = world.hotspot()
         other_folder = world.factory.folder(world.org, "Other")
         annotator = world.factory.account()
         for change in (HotspotUpdate(name="Renamed"), HotspotUpdate(folder_id=other_folder.id)):
             with pytest.raises(ForbiddenError):
                 world.service.update_hotspot(hotspot.id, change, annotator)
-        # Sending the current values along with the reannotation mark changes nothing, so it is allowed.
+        # Sending the current values changes nothing, so it is allowed.
         world.service.update_hotspot(
-            hotspot.id, HotspotUpdate(name=hotspot.name, folder_id=hotspot.folder_id, reannotated=True), annotator
+            hotspot.id, HotspotUpdate(name=hotspot.name, folder_id=hotspot.folder_id), annotator
         )
 
     def test_cannot_move_to_another_organization(self, world: World) -> None:
@@ -249,22 +246,6 @@ class TestUpdateAndDelete:
                 hotspot.id, HotspotUpdate(folder_id=foreign.id), world.factory.account(Role.ADMIN)
             )
 
-    def test_manual_reannotation_mark_on_legacy_hotspots(self, world: World) -> None:
-        user = world.factory.account()
-        hotspot = world.hotspot(layered=False)
-        read = world.service.update_hotspot(hotspot.id, HotspotUpdate(reannotated=True), user)
-        assert read.reannotated_at is not None and hotspot.reannotated_by_id == user.id
-        first_mark = hotspot.reannotated_at
-        world.service.update_hotspot(hotspot.id, HotspotUpdate(reannotated=True), world.factory.account())
-        assert hotspot.reannotated_at == first_mark and hotspot.reannotated_by_id == user.id
-        world.service.update_hotspot(hotspot.id, HotspotUpdate(reannotated=False), user)
-        assert (hotspot.reannotated_at, hotspot.reannotated_by_id) == (None, None)
-
-    def test_layered_hotspots_cannot_be_marked_by_hand(self, world: World) -> None:
-        hotspot = world.hotspot(layered=True)
-        with pytest.raises(InvalidInputError, match="in layers"):
-            world.service.update_hotspot(hotspot.id, HotspotUpdate(reannotated=True), world.factory.account())
-
     def test_empty_update_is_rejected(self) -> None:
         with pytest.raises(ValidationError):
             HotspotUpdate()
@@ -272,6 +253,7 @@ class TestUpdateAndDelete:
     def test_delete_removes_the_images(self, world: World) -> None:
         hotspot = world.hotspot()
         world.service.delete_hotspot(hotspot.id)
+        world.session.commit()
         assert world.storage.deleted_prefixes == [f"hotspots/{hotspot.id}/"]
         with pytest.raises(NotFoundError):
             world.service.get_hotspot(hotspot.id)
@@ -394,47 +376,83 @@ class TestBatches:
             world.service.get_batch(uuid.uuid4())
         world.service.run_batch(uuid.uuid4())  # nothing to do, no error
 
-    def test_interrupted_batches_are_failed_at_startup(
-        self, world: World, session_factory: sessionmaker[Session]
-    ) -> None:
+    def test_running_batches_are_listed_for_resuming_at_startup(self, world: World) -> None:
         slide = world.slide()
-        now = datetime(2026, 1, 1, 12, tzinfo=UTC)
-        for hours_ago, key in ((2, "stale"), (0.5, "fresh")):
+        ids = {}
+        for status in (HotspotBatchStatus.RUNNING, HotspotBatchStatus.DONE):
+            ids[status] = uuid.uuid4()
             world.session.add(
                 HotspotBatch(
-                    id=uuid.uuid4(),
+                    id=ids[status],
                     slide_id=slide.id,
                     slide_name="S",
                     folder_id=world.folder.id,
-                    name_prefix=key,
+                    name_prefix="p",
                     boxes=[[0, 0]],
-                    status=HotspotBatchStatus.RUNNING,
-                    created_at=now - timedelta(hours=hours_ago),
+                    status=status,
                 )
             )
-        world.session.commit()
-        fail_interrupted_batches(session_factory, now=now)
-        world.session.expire_all()
-        statuses = {b.name_prefix: (b.status, b.error_message) for b in world.session.query(HotspotBatch)}
-        assert statuses == {
-            "stale": (HotspotBatchStatus.FAILED, BATCH_INTERRUPTED),
-            "fresh": (HotspotBatchStatus.RUNNING, None),
-        }
+        world.session.flush()
+        assert HotspotRepository(world.session).list_running_batch_ids() == [ids[HotspotBatchStatus.RUNNING]]
 
 
 class TestReannotationRead:
     def test_full_name(self, factory: Factory) -> None:
         account = factory.account()
         account.profile.first_name, account.profile.last_name = "Ada", ""
-        assert full_name_of(account) == "Ada"
+        assert account.full_name == "Ada"
         account.profile.first_name = ""
-        assert full_name_of(account) is None
-        assert full_name_of(factory.account(with_profile=False)) is None
+        assert account.full_name is None
 
     def test_metric_value_follows_the_metric(self) -> None:
         agreement = HotspotAgreement(kappa=0.3, ac1=0.5, iou=0.7, metric=AgreementMetric.KAPPA)
-        assert metric_value(agreement) == 0.3
+        assert agreement.value == 0.3
         agreement.metric = AgreementMetric.AC1
-        assert metric_value(agreement) == 0.5
+        assert agreement.value == 0.5
         agreement.metric = AgreementMetric.IOU
-        assert metric_value(agreement) == 0.7
+        assert agreement.value == 0.7
+
+
+class TestBoxFeatures:
+    def request(self, slide: Slide, boxes: list[tuple[int, int]]) -> BoxFeaturesRequest:
+        return BoxFeaturesRequest(slide_id=slide.id, boxes=boxes)
+
+    def test_each_box_once_in_request_order_and_cached(self, world: World) -> None:
+        slide = world.slide()
+        boxes = [(1024, 0), (0, 0), (1024, 0)]
+        first = world.service.box_features(self.request(slide, boxes))
+        assert [(item.x, item.y) for item in first] == [(1024, 0), (0, 0)]
+        assert all(set(item.features) == set(ALL_FEATURES) for item in first)
+        assert world.slides.reads == [(1024, 0), (0, 0)]
+        again = world.service.box_features(self.request(slide, [(0, 0)]))
+        assert again[0].features == first[1].features
+        assert world.slides.reads == [(1024, 0), (0, 0)]
+
+    def test_box_touching_the_edge_fits(self, world: World) -> None:
+        slide = world.slide(width=2048, height=1024)
+        assert len(world.service.box_features(self.request(slide, [(1024, 0)]))) == 1
+
+    @pytest.mark.parametrize(
+        ("box", "size"), [((1025, 0), (2048, 1024)), ((0, 1), (2048, 1024)), ((0, 0), (None, None))]
+    )
+    def test_box_must_lie_inside_the_slide(
+        self, world: World, box: tuple[int, int], size: tuple[int | None, int | None]
+    ) -> None:
+        slide = world.slide(width=size[0], height=size[1])
+        with pytest.raises(InvalidInputError) as raised:
+            world.service.box_features(self.request(slide, [(0, 0), box]))
+        assert raised.value.message == f"The box at ({box[0]}, {box[1]}) does not lie wholly inside the slide."
+
+    def test_create_batch_reports_the_first_box_outside(self, world: World) -> None:
+        slide = world.slide(width=2048, height=1024)
+        request = HotspotBatchCreate(
+            id=uuid.uuid4(), slide_id=slide.id, folder_id=world.folder.id, name_prefix="B", boxes=[(0, 1), (1025, 0)]
+        )
+        with pytest.raises(InvalidInputError) as raised:
+            world.service.create_batch(request)
+        assert raised.value.message == "The box at (0, 1) does not lie wholly inside the slide."
+
+    def test_slide_must_be_ready(self, world: World) -> None:
+        slide = world.slide(status=SlideStatus.PROCESSING)
+        with pytest.raises(ConflictError):
+            world.service.box_features(self.request(slide, [(0, 0)]))

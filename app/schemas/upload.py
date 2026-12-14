@@ -1,16 +1,17 @@
 import uuid
 from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app.core.constants import NAME_MAX_LENGTH, NAME_MIN_LENGTH, STORAGE_KEY_MAX_LENGTH
+from app.schemas.base import Schema
 
 MULTIPART_UPLOAD_MAX_PARTS = 10_000
 
 PartNumber = Annotated[int, Field(gt=0, le=MULTIPART_UPLOAD_MAX_PARTS)]
 
 
-class StartUploadRequest(BaseModel):
+class StartUploadRequest(Schema):
     filename: str = Field(min_length=NAME_MIN_LENGTH, max_length=NAME_MAX_LENGTH)
     # Known up front so a second upload of the same file is caught before any byte is sent.
     file_size: int | None = Field(default=None, ge=0)
@@ -22,52 +23,52 @@ class StartUploadRequest(BaseModel):
     is_global: bool = False
 
 
-class UploadProgressRequest(BaseModel):
+class UploadProgressRequest(Schema):
     percent: int = Field(ge=0, le=100)
 
 
-class StartUploadResponse(BaseModel):
+class StartUploadResponse(Schema):
     slide_id: uuid.UUID
     upload_id: str
 
 
-class PresignedUrlsRequest(BaseModel):
+class PresignedUrlsRequest(Schema):
     slide_id: uuid.UUID
     upload_id: str
     total_parts: PartNumber
 
 
-class PresignedUrlsResponse(BaseModel):
+class PresignedUrlsResponse(Schema):
     urls: list[str]
 
 
-class RefreshUrlsRequest(BaseModel):
+class RefreshUrlsRequest(Schema):
     slide_id: uuid.UUID
     upload_id: str
     pending_parts: list[PartNumber] = Field(min_length=1)
 
 
-class RefreshUrlsResponse(BaseModel):
+class RefreshUrlsResponse(Schema):
     urls: dict[int, str]
 
 
-class UploadPart(BaseModel):
+class UploadPart(Schema):
     PartNumber: PartNumber
     ETag: str
 
 
-class CompleteUploadRequest(BaseModel):
+class CompleteUploadRequest(Schema):
     slide_id: uuid.UUID
     upload_id: str
     parts: list[UploadPart] = Field(min_length=1)
 
 
-class ImportFromStorageRequest(BaseModel):
+class ImportFromStorageRequest(Schema):
     key: str = Field(min_length=NAME_MIN_LENGTH, max_length=STORAGE_KEY_MAX_LENGTH)
     organization_id: int | None = None
 
 
-class ImportFromStorageResponse(BaseModel):
+class ImportFromStorageResponse(Schema):
     slide_id: uuid.UUID
     # False when the object had already been imported: the existing slide is returned instead.
     created: bool
@@ -77,7 +78,7 @@ class UploadedPart(UploadPart):
     Size: int
 
 
-class UploadedPartsResponse(BaseModel):
+class UploadedPartsResponse(Schema):
     """Parts already in storage, so an interrupted browser upload can send only the missing ones."""
 
     parts: list[UploadedPart]
