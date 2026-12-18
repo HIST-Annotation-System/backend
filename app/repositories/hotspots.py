@@ -1,9 +1,9 @@
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, event, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.hotspot import (
@@ -86,7 +86,7 @@ class HotspotRepository:
         self, requested_before: datetime, limit: int
     ) -> Sequence[tuple[uuid.UUID, HotspotImageType, float | None]]:
         """(id, image type, mpp) of pending hotspots not requested lately, newest first, so current work goes ahead of any
-        backlog. Their rows stay locked until the next commit, and other stacks skip them."""
+        backlog. Their rows stay locked until the next commit."""
         rows = self._session.execute(
             select(Hotspot.id, Hotspot.image_type, Hotspot.mpp)
             .where(
@@ -100,12 +100,10 @@ class HotspotRepository:
         return [(hotspot_id, image_type, mpp) for hotspot_id, image_type, mpp in rows]
 
     def mark_segmentations_requested(self, hotspot_ids: Sequence[uuid.UUID], requested_at: datetime) -> None:
-        """Commits, which also releases the rows of the claim."""
         if hotspot_ids:
             self._session.execute(
                 update(Hotspot).where(Hotspot.id.in_(hotspot_ids)).values(segmentation_requested_at=requested_at)
             )
-        self._session.commit()
 
     @staticmethod
     def _has_model_cells() -> ColumnElement[bool]:
@@ -113,73 +111,6 @@ class HotspotRepository:
             HotspotAnnotation.hotspot_id == Hotspot.id,
             HotspotAnnotation.kind == AnnotationKind.CELL,
             HotspotAnnotation.source == AnnotationSource.MODEL,
-        )
-
-    def request_rescores(self, folder_id: uuid.UUID) -> int:
-        """Marks every segmented hotspot of the folder that has the model's cells for a rescore of its confidence;
-        returns how many. Committed."""
-        result = self._session.execute(
-            update(Hotspot)
-            .where(
-                Hotspot.folder_id == folder_id,
-                Hotspot.segmentation_status == SegmentationStatus.DONE,
-                self._has_model_cells(),
-            )
-            .values(confidence_pending=True, confidence_requested_at=None, confidence_error=None)
-            .execution_options(synchronize_session=False)
-        )
-        self._session.commit()
-        return int(result.rowcount or 0)  # type: ignore[attr-defined]
-
-    def count_rescores_in_flight(self, requested_after: datetime) -> int:
-        """Rescores sent since `requested_after` whose answer has not come yet."""
-        return (
-            self._session.scalar(
-                select(func.count(Hotspot.id)).where(
-                    Hotspot.confidence_pending.is_(True), Hotspot.confidence_requested_at >= requested_after
-                )
-            )
-            or 0
-        )
-
-    def claim_rescores(
-        self, requested_before: datetime, limit: int
-    ) -> Sequence[tuple[uuid.UUID, HotspotImageType, float | None]]:
-        """(id, image type, mpp) of hotspots waiting for a rescore and not sent lately, newest first. Locked like
-        `claim_pending_segmentations`."""
-        rows = self._session.execute(
-            select(Hotspot.id, Hotspot.image_type, Hotspot.mpp)
-            .where(
-                Hotspot.confidence_pending.is_(True),
-                Hotspot.segmentation_status == SegmentationStatus.DONE,
-                or_(Hotspot.confidence_requested_at.is_(None), Hotspot.confidence_requested_at < requested_before),
-            )
-            .order_by(Hotspot.created_at.desc())
-            .limit(limit)
-            .with_for_update(skip_locked=True)
-        ).all()
-        return [(hotspot_id, image_type, mpp) for hotspot_id, image_type, mpp in rows]
-
-    def mark_rescores_requested(self, hotspot_ids: Sequence[uuid.UUID], requested_at: datetime) -> None:
-        """Commits, which also releases the rows of the claim."""
-        if hotspot_ids:
-            self._session.execute(
-                update(Hotspot).where(Hotspot.id.in_(hotspot_ids)).values(confidence_requested_at=requested_at)
-            )
-        self._session.commit()
-
-    def model_versions(self, hotspot_id: uuid.UUID) -> set[str | None]:
-        """The model versions of the hotspot's own model cells."""
-        return set(
-            self._session.scalars(
-                select(HotspotAnnotation.model_version)
-                .where(
-                    HotspotAnnotation.hotspot_id == hotspot_id,
-                    HotspotAnnotation.kind == AnnotationKind.CELL,
-                    HotspotAnnotation.source == AnnotationSource.MODEL,
-                )
-                .distinct()
-            )
         )
 
     def skip_pending_segmentation(self, hotspot_id: uuid.UUID) -> None:
@@ -229,11 +160,9 @@ class HotspotRepository:
             .order_by(HotspotBatch.created_at.desc())
         ).all()
 
-    def list_running_batches(self, created_before: datetime) -> Sequence[HotspotBatch]:
+    def list_running_batch_ids(self) -> Sequence[uuid.UUID]:
         return self._session.scalars(
-            select(HotspotBatch).where(
-                HotspotBatch.status == HotspotBatchStatus.RUNNING, HotspotBatch.created_at < created_before
-            )
+            select(HotspotBatch.id).where(HotspotBatch.status == HotspotBatchStatus.RUNNING)
         ).all()
 
     def get_annotation(self, annotation_id: uuid.UUID) -> HotspotAnnotation | None:
@@ -254,36 +183,32 @@ class HotspotRepository:
         ).all()
 
     def save[T: HotspotFolder | Hotspot | HotspotAnnotation | HotspotBatch](self, entity: T) -> T:
-        self._session.add(entity)
-        try:
-            self._session.commit()
-        except Exception:
-            # Leaves the session usable, so the caller can turn e.g. an IntegrityError into an API error.
-            self._session.rollback()
-            raise
+        # A savepoint, so a unique violation leaves the session usable and the caller can turn it into an API error.
+        with self._session.begin_nested():
+            self._session.add(entity)
         return entity
 
     def save_all(self, entities: Sequence[Hotspot | HotspotBatch | HotspotAnnotation]) -> None:
-        self._session.add_all(entities)
-        try:
-            self._session.commit()
-        except Exception:
-            self._session.rollback()
-            raise
+        with self._session.begin_nested():
+            self._session.add_all(entities)
 
     def save_merged(self, kept: HotspotAnnotation, absorbed: Sequence[HotspotAnnotation]) -> HotspotAnnotation:
-        """Stores a merged annotation and deletes the ones merged into it, in one transaction."""
+        """Stores a merged annotation and deletes the ones merged into it."""
         self._session.add(kept)
         for annotation in absorbed:
             self._session.delete(annotation)
-        try:
-            self._session.commit()
-        except Exception:
-            self._session.rollback()
-            raise
+        self._session.flush()
         return kept
 
     def delete(self, entity: HotspotFolder | Hotspot | HotspotAnnotation) -> None:
         # Hotspots and their annotations go with their folder/hotspot through ON DELETE CASCADE.
         self._session.delete(entity)
+        self._session.flush()
+
+    def commit(self) -> None:
+        """For background work, which commits its progress as it goes (a request commits once, at its end)."""
         self._session.commit()
+
+    def after_commit(self, action: Callable[[], None]) -> None:
+        """Runs `action` once the current transaction is committed (never if it is rolled back)."""
+        event.listen(self._session, "after_commit", lambda _session: action(), once=True)

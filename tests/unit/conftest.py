@@ -1,20 +1,23 @@
-"""Shared fixtures for unit tests: an in-memory SQLite database, settings that don't read .env files, and
-factories for the rows most services need."""
+"""Shared fixtures for unit tests: settings that don't read .env files, and factories for the rows most services
+need (the database comes from tests/conftest.py)."""
 
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import bcrypt
 import pytest
-from sqlalchemy import create_engine
+from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app.core.config import Settings
-from app.models import Account, Base, Hotspot, HotspotFolder, Organization, Role
+from app.main import create_app
+from app.models import Account, Hotspot, HotspotFolder, Organization, Role
 from app.models.profile import AnnotatorProfile
 from app.models.tag import Tag, TagDimension
+from app.services.login_throttle import LoginThrottle
 
 
 def make_settings(**overrides: Any) -> Settings:
@@ -29,30 +32,29 @@ def make_settings(**overrides: Any) -> Settings:
         "POSTGRES_DB": "db",
         "JWT_SECRET": "unit-test-secret",
         "JWT_ALGORITHM": "HS256",
-        "ADMIN_USERNAME": "admin",
-        "ADMIN_PASSWORD": "admin",
         **overrides,
     }
-    return Settings(_env_file=None, **values)  # type: ignore[call-arg]
+    return Settings(_env_file=None, **values)
 
 
 @pytest.fixture
-def settings() -> Settings:
-    return make_settings()
+def settings(tmp_path: Path) -> Settings:
+    return make_settings(SLIDE_CACHE_DIR=tmp_path)
 
 
 @pytest.fixture
-def session_factory() -> Iterator[sessionmaker[Session]]:
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
-    yield sessionmaker(bind=engine, expire_on_commit=False)
-    engine.dispose()
+def throttle() -> LoginThrottle:
+    return LoginThrottle()
 
 
 @pytest.fixture
-def session(session_factory: sessionmaker[Session]) -> Iterator[Session]:
-    with session_factory() as session:
-        yield session
+def client(session_factory: sessionmaker[Session], settings: Settings, throttle: LoginThrottle) -> Iterator[TestClient]:
+    """The whole app over the test database; resources the endpoints under test don't use are left out."""
+    resources = SimpleNamespace(
+        settings=settings, session_factory=session_factory, login_throttle=throttle, close=lambda: None
+    )
+    with TestClient(create_app(settings, build=lambda _: resources)) as client:  # type: ignore[arg-type,return-value]
+        yield client
 
 
 @pytest.fixture(autouse=True)
@@ -79,7 +81,6 @@ class Factory:
         role: Role = Role.ANNOTATOR,
         organization: Organization | None = None,
         username: str | None = None,
-        with_profile: bool = True,
         **fields: Any,
     ) -> Account:
         account = Account(
@@ -88,14 +89,11 @@ class Factory:
             role=role,
             is_first_login=fields.pop("is_first_login", False),
             organization_id=organization.id if organization else None,
+            profile=AnnotatorProfile(first_name="F", last_name="L", can_upload=False),
             **fields,
         )
         self.session.add(account)
         self.session.flush()
-        if with_profile:
-            self.session.add(AnnotatorProfile(account_id=account.id, first_name="F", last_name="L", can_upload=False))
-            self.session.flush()
-            self.session.refresh(account)
         return account
 
     def folder(self, organization: Organization, name: str | None = None) -> HotspotFolder:
@@ -137,10 +135,10 @@ class MemoryStorage:
         self.objects[key] = data
 
     def get_bytes(self, key: str) -> bytes:
-        from app.exceptions.errors import StorageError
+        from app.exceptions.errors import StorageObjectMissing
 
         if key not in self.objects:
-            raise StorageError(f"missing {key}")
+            raise StorageObjectMissing(f"missing {key}")
         return self.objects[key]
 
     def delete_prefix(self, prefix: str) -> None:

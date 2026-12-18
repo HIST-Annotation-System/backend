@@ -1,12 +1,12 @@
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, Request, Response
 
 from app.core.constants import REFRESH_TOKEN_COOKIE
 from app.dependencies.auth import AccountServiceDep, AuthenticatedUserDep, AuthServiceDep, LoginThrottleDep
 from app.dependencies.resources import SessionDep
-from app.exceptions.errors import TooManyRequestsError
+from app.exceptions.errors import UnauthorizedError
 from app.models.account import Account
 from app.schemas.auth import LoginRequest, TokenResponse
 from app.schemas.organizations import OrganizationRef
@@ -17,8 +17,6 @@ logger = logging.getLogger("app.auth")
 
 router = APIRouter()
 
-TOO_MANY_LOGIN_ATTEMPTS = "too_many_login_attempts"
-
 
 def _who(account: Account) -> dict[str, Any]:
     organization = OrganizationRef.model_validate(account.organization) if account.organization else None
@@ -27,35 +25,11 @@ def _who(account: Account) -> dict[str, Any]:
 
 @router.post("/login", response_model=TokenResponse)
 def login(
-    request: LoginRequest,
-    response: Response,
-    auth_service: AuthServiceDep,
-    throttle: LoginThrottleDep,
-    session: SessionDep,
+    request: LoginRequest, response: Response, auth_service: AuthServiceDep, throttle: LoginThrottleDep
 ) -> TokenResponse:
-    retry_after = throttle.retry_after(request.username)
-    if retry_after is not None:
-        raise TooManyRequestsError(
-            "Too many failed sign-in attempts, try again later", retry_after, TOO_MANY_LOGIN_ATTEMPTS
-        )
-
-    account = auth_service.authenticate(request.username, request.password)
-    if account is None:
-        throttle.record_failure(request.username)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
-    throttle.record_success(request.username)
-
-    access_token = auth_service.create_access_token(account.id, account.role.value)
-    if account.is_first_login:
-        # No refresh token: the temporary password gets one short session, enough to set up the profile.
-        auth_service.set_token_cookies(response, access_token)
-        return TokenResponse(access_token=access_token, is_first_login=True, **_who(account))
-
-    refresh_token = auth_service.create_refresh_token(account.id)
-    # Committed before the cookies go out, so the client never holds a token the database doesn't.
-    session.commit()
-    auth_service.set_token_cookies(response, access_token, refresh_token)
-    return TokenResponse(access_token=access_token, **_who(account))
+    account = auth_service.login(request.username, request.password, throttle)
+    access_token = auth_service.start_session(response, account)
+    return TokenResponse(access_token=access_token, is_first_login=account.is_first_login, **_who(account))
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -64,7 +38,7 @@ def refresh_token(
 ) -> TokenResponse:
     refresh_token_str = request.cookies.get(REFRESH_TOKEN_COOKIE)
     if not refresh_token_str:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh token")
+        raise UnauthorizedError("Missing refresh token")
 
     result = auth_service.rotate_refresh_token(refresh_token_str)
     if result.outcome is RefreshOutcome.REUSED:
@@ -72,16 +46,9 @@ def refresh_token(
         session.commit()
         logger.warning("refresh token reused: every session of the account was ended")
     if result.outcome is not RefreshOutcome.ROTATED or result.account is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token")
-
-    account = result.account
-    access_token = auth_service.create_access_token(account.id, account.role.value)
-    new_refresh_token = auth_service.create_refresh_token(account.id)
-    # Committed before the cookies go out: a failed commit must not leave the client with a token the database lacks,
-    # its old one already spent.
-    session.commit()
-    auth_service.set_token_cookies(response, access_token, new_refresh_token)
-    return TokenResponse(access_token=access_token, **_who(account))
+        raise UnauthorizedError("Invalid or expired refresh token")
+    access_token = auth_service.start_session(response, result.account)
+    return TokenResponse(access_token=access_token, **_who(result.account))
 
 
 @router.post("/setup-profile", response_model=TokenResponse)
@@ -91,27 +58,18 @@ def setup_profile(
     current_user: AuthenticatedUserDep,
     account_service: AccountServiceDep,
     auth_service: AuthServiceDep,
-    session: SessionDep,
 ) -> TokenResponse:
-    if not current_user.is_first_login:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Profile already set up")
-
     account = account_service.setup_profile(current_user.id, request)
-    access_token = auth_service.create_access_token(account.id, account.role.value)
-    refresh_token = auth_service.create_refresh_token(account.id)
-    session.commit()
-
-    auth_service.set_token_cookies(response, access_token, refresh_token)
+    access_token = auth_service.start_session(response, account)
     return TokenResponse(access_token=access_token, **_who(account))
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response, auth_service: AuthServiceDep, session: SessionDep) -> dict[str, str]:
+def logout(request: Request, response: Response, auth_service: AuthServiceDep) -> dict[str, str]:
     # No access token needed: signing out must work after it expired too. Revoked, so a copy of the cookie can't sign
     # in again after the user signed out.
     refresh_token_str = request.cookies.get(REFRESH_TOKEN_COOKIE)
     if refresh_token_str:
         auth_service.revoke_refresh_token(refresh_token_str)
-        session.commit()
     auth_service.clear_token_cookies(response)
     return {"status": "ok"}

@@ -1,15 +1,15 @@
-from app.exceptions.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
+from app.exceptions.errors import AppError, ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.models.account import Account, Role
 from app.models.profile import AnnotatorProfile
 from app.repositories.accounts import AccountRepository
-from app.repositories.profiles import ProfileRepository
 from app.schemas.user import AccountCreate, ProfileSetup, ProfileUpdate
 from app.services.auth import AuthService
 
 ACCOUNT_NOT_FOUND = "Account not found."
 USERNAME_TAKEN = "Username already registered."
-PROFILE_ALREADY_SETUP = "Profile already setup."
+PROFILE_ALREADY_SET_UP = "Profile already set up"
 CANNOT_EDIT_ANOTHER_ADMIN = "Cannot edit another admin."
+CANNOT_EDIT_ANOTHER_ACCOUNT = "Cannot edit another account."
 CANNOT_DELETE_ANOTHER_ADMIN = "Cannot delete another admin."
 CANNOT_ASSIGN_ROLE = "Not enough privileges to assign role {role}."
 CANNOT_CHANGE_OWN_ROLE = "Cannot change your own role or organization."
@@ -20,9 +20,8 @@ ORG_ADMIN_ASSIGNABLE_ROLES = (Role.ANNOTATOR, Role.ORG_ADMIN)
 
 
 class AccountService:
-    def __init__(self, account_repo: AccountRepository, profile_repo: ProfileRepository, auth_service: AuthService):
+    def __init__(self, account_repo: AccountRepository, auth_service: AuthService):
         self.account_repo = account_repo
-        self.profile_repo = profile_repo
         self.auth_service = auth_service
 
     def get_account(self, account_id: int) -> Account:
@@ -50,45 +49,21 @@ class AccountService:
             role=data.role,
             is_first_login=True,
             organization_id=organization_id,
+            # Named by the user at their first sign-in.
+            profile=AnnotatorProfile(first_name="", last_name="", can_upload=data.can_upload),
         )
-        self.account_repo.create(account)
-
-        # Create an empty profile immediately so admin can set can_upload
-        profile = AnnotatorProfile(
-            account_id=account.id,
-            first_name="",
-            last_name="",
-            can_upload=data.can_upload,
-        )
-        self.profile_repo.create(profile)
-        self.account_repo.flush()
-
-        return account
+        return self.account_repo.create(account)
 
     def setup_profile(self, account_id: int, data: ProfileSetup) -> Account:
         account = self.get_account(account_id)
         if not account.is_first_login:
-            raise ConflictError(PROFILE_ALREADY_SETUP)
+            raise AppError(PROFILE_ALREADY_SET_UP)
 
         account.hashed_password = self.auth_service.get_password_hash(data.new_password)
         account.is_first_login = False
 
-        if not account.profile:
-            # Fallback if profile wasn't created (e.g. older users)
-            account.profile = AnnotatorProfile(
-                account_id=account.id,
-                first_name=data.first_name,
-                last_name=data.last_name,
-                can_upload=False,
-            )
-            self.profile_repo.create(account.profile)
-        else:
-            account.profile.first_name = data.first_name
-            account.profile.last_name = data.last_name
-
-        categories = self.profile_repo.get_categories_by_ids(data.category_ids)
-        account.profile.categories = categories
-
+        account.profile.first_name = data.first_name
+        account.profile.last_name = data.last_name
         self.account_repo.flush()
         return account
 
@@ -96,30 +71,25 @@ class AccountService:
         """Annotators edit only themselves; administrators edit the accounts they manage (see `_require_managed`),
         including the role, and the system admin the organization."""
         target_account = self.get_account(target_account_id)
-        is_admin = actor.role in (Role.ADMIN, Role.ORG_ADMIN)
+        is_admin = actor.role.is_manager
         if is_admin:
             self._require_managed(actor, target_account, CANNOT_EDIT_ANOTHER_ADMIN)
-        elif target_account.id != actor.id:
-            raise ForbiddenError(CANNOT_EDIT_ANOTHER_ADMIN)
-
-        if is_admin:
             self._change_role_and_organization(actor, target_account, data)
+        elif target_account.id != actor.id:
+            raise ForbiddenError(CANNOT_EDIT_ANOTHER_ACCOUNT)
 
         if data.password:
             target_account.hashed_password = self.auth_service.get_password_hash(data.password)
             # Whoever signed in with the old password (or holds a stolen session) has to sign in again.
             self.auth_service.revoke_all_refresh_tokens(target_account.id)
 
-        if target_account.profile:
-            if data.first_name is not None:
-                target_account.profile.first_name = data.first_name
-            if data.last_name is not None:
-                target_account.profile.last_name = data.last_name
-            if data.can_upload is not None and is_admin:
-                target_account.profile.can_upload = data.can_upload
-            if data.category_ids is not None:
-                categories = self.profile_repo.get_categories_by_ids(data.category_ids)
-                target_account.profile.categories = categories
+        profile = target_account.profile
+        if data.first_name is not None:
+            profile.first_name = data.first_name
+        if data.last_name is not None:
+            profile.last_name = data.last_name
+        if data.can_upload is not None and is_admin:
+            profile.can_upload = data.can_upload
 
         self.account_repo.flush()
         return target_account

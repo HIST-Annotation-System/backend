@@ -1,7 +1,7 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "Add your description here"
+description = "API of the WSI hotspot annotation system"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -48,3 +48,7 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = ["celery.*", "jose.*", "scipy.*", "shapely.*"]
 ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

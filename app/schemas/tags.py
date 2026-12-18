@@ -1,9 +1,10 @@
 import uuid
 from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 from app.models.tag import TAG_NAME_MAX_LENGTH, TagDimension
+from app.schemas.base import Schema
 
 TAG_UPDATE_EMPTY = "Provide name and/or weight."
 TAGS_BULK_EMPTY = "Provide tags to add and/or remove."
@@ -16,12 +17,12 @@ TagName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, 
 Weight = Annotated[int, Field(ge=0, le=TAG_WEIGHT_MAX)]
 
 
-class TagCreate(BaseModel):
+class TagCreate(Schema):
     name: TagName
     weight: Weight = CUSTOM_TAG_DEFAULT_WEIGHT
 
 
-class TagUpdate(BaseModel):
+class TagUpdate(Schema):
     name: TagName | None = None
     weight: Weight | None = None
 
@@ -32,7 +33,7 @@ class TagUpdate(BaseModel):
         return self
 
 
-class TagRead(BaseModel):
+class TagRead(Schema):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -44,7 +45,7 @@ class TagRead(BaseModel):
     organization_id: int | None
 
 
-class HotspotTagsBulk(BaseModel):
+class HotspotTagsBulk(Schema):
     """Tags to remove from, then add to, every listed hotspot."""
 
     hotspot_ids: list[uuid.UUID] = Field(min_length=1, max_length=HOTSPOT_TAGS_BULK_MAX)

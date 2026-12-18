@@ -3,12 +3,14 @@ import asyncio
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.core.constants import API_PREFIX
+
 SERVER_BUSY = "Server busy, try again."
 # CloudFront gives up on the server after 60 s; a request still queued after this long is dropped instead of being
 # worked through for a client that has likely left, so an overload clears within seconds of ending.
 QUEUE_TIMEOUT_S = 20
 RETRY_AFTER_S = "5"
-HEALTH_PATH = "/health"
+HEALTH_PATHS = frozenset({"/health", f"{API_PREFIX}/health"})
 
 
 class ConcurrencyLimitMiddleware:
@@ -22,7 +24,7 @@ class ConcurrencyLimitMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # The health check uses no database, and must keep answering while the server is busy.
-        if scope["type"] != "http" or scope["path"] == HEALTH_PATH:
+        if scope["type"] != "http" or scope["path"] in HEALTH_PATHS:
             await self.app(scope, receive, send)
             return
         try:

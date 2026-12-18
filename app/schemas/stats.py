@@ -1,14 +1,13 @@
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel
-
 from app.models.account import Role
 from app.models.slide import SlideStatus
 from app.models.tag import TagDimension
+from app.schemas.base import Schema
 
 
-class HotspotStatusCounts(BaseModel):
+class HotspotStatusCounts(Schema):
     """Hotspots per review stage (see HotspotStatus)."""
 
     untagged: int = 0
@@ -21,7 +20,7 @@ class FolderProgress(HotspotStatusCounts):
     name: str
 
 
-class AnnotatorLoad(BaseModel):
+class AnnotatorLoad(Schema):
     account_id: int
     username: str
     full_name: str | None
@@ -37,32 +36,32 @@ class AnnotatorLoad(BaseModel):
     last_active_at: datetime | None
 
 
-class CellTypeUsage(BaseModel):
+class CellTypeUsage(Schema):
     id: int
     name: str
     annotations: int
 
 
-class TagUsage(BaseModel):
+class TagUsage(Schema):
     id: int
     name: str
     dimension: TagDimension | None
     hotspots: int
 
 
-class DailyActivity(BaseModel):
+class DailyActivity(Schema):
     day: date
     annotations: int = 0
     reannotated: int = 0
     hotspots_created: int = 0
 
 
-class SlideStatusCount(BaseModel):
+class SlideStatusCount(Schema):
     status: SlideStatus
     count: int
 
 
-class AccountCounts(BaseModel):
+class AccountCounts(Schema):
     # System and organization administrators.
     admins: int
     annotators: int
@@ -70,7 +69,7 @@ class AccountCounts(BaseModel):
     pending_first_login: int
 
 
-class StatsRead(BaseModel):
+class StatsRead(Schema):
     generated_at: datetime
     hotspots: HotspotStatusCounts
     hotspot_folders: int

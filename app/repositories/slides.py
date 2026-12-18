@@ -1,8 +1,8 @@
 import uuid
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Any, cast
 
-from sqlalchemy import ColumnElement, Select, func, or_, select
+from sqlalchemy import ColumnElement, CursorResult, Select, event, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.slide import Slide, SlideStatus
@@ -45,12 +45,8 @@ class SlideRepository:
         return self._session.scalar(self._scoped(select(Slide.id).where(Slide.id == slide_id))) is not None
 
     def lock_imports(self) -> None:
-        """Serializes imports until the next commit (the overlap check and the insert must be atomic).
-
-        A no-op outside PostgreSQL, where tests run on a single connection anyway.
-        """
-        if self._session.get_bind().dialect.name == "postgresql":
-            self._session.execute(select(func.pg_advisory_xact_lock(IMPORT_LOCK_KEY)))
+        """Serializes imports until the next commit (the overlap check and the insert must be atomic)."""
+        self._session.execute(select(func.pg_advisory_xact_lock(IMPORT_LOCK_KEY)))
 
     def get_by_storage_key(self, storage_key: str) -> Slide | None:
         return self._session.scalars(select(Slide).where(Slide.storage_key == storage_key)).first()
@@ -90,13 +86,20 @@ class SlideRepository:
         return self._session.scalars(self._scoped(select(Slide)).order_by(Slide.created_at.desc())).all()
 
     def save(self, slide: Slide) -> Slide:
-        self._session.add(slide)
-        self._session.commit()
+        # A savepoint, so a unique violation leaves the session usable and the caller can turn it into an API error.
+        with self._session.begin_nested():
+            self._session.add(slide)
         return slide
 
     def delete(self, slide: Slide) -> None:
         self._session.delete(slide)
-        self._session.commit()
+        self._session.flush()
 
-    def rollback(self) -> None:
-        self._session.rollback()
+    def set_ingest_progress(self, slide_id: uuid.UUID, percent: int) -> bool:
+        """False when the slide no longer exists."""
+        result = self._session.execute(update(Slide).where(Slide.id == slide_id).values(ingest_progress=percent))
+        return bool(cast(CursorResult[Any], result).rowcount)
+
+    def after_commit(self, action: Callable[[], None]) -> None:
+        """Runs `action` once the current transaction is committed (never if it is rolled back)."""
+        event.listen(self._session, "after_commit", lambda _session: action(), once=True)

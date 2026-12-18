@@ -27,6 +27,7 @@ CELL_TYPE_NOT_FOUND = "Cell type {cell_type_id} does not exist."
 POLYGON_OUTSIDE_IMAGE = "The polygon lies outside the image."
 EXCLUDED_AREA_TOO_FEW_POINTS = "An excluded area needs at least 3 points."
 EXCLUDED_AREA_EMPTY = "An excluded area must have a non-zero area."
+SHAPE_MISSING = "A shape needs a polygon or a curve."
 EXCLUDED_CLASS_NAME = "Excluded"
 EXCLUDED_COLOR = (128, 128, 128)
 # Repairing a self-crossing excluded area: growing it this much (px) merges loops that only touch at a point
@@ -82,7 +83,8 @@ def fit_shape_to_bounds(
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The (geometry, curve) pair to store; with a curve, the polygon is derived from it (geometry is ignored)."""
     if curve is None:
-        assert geometry is not None, "A shape needs a polygon or a curve."
+        if geometry is None:
+            raise InvalidInputError(SHAPE_MISSING)
         return fit_to_bounds(geometry, width, height), None
     ring = flatten_curve(curve)
     if any(not (0.0 <= x <= width and 0.0 <= y <= height) for x, y in ring):

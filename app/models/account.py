@@ -18,6 +18,11 @@ class Role(str, enum.Enum):
     ANNOTATOR = "ANNOTATOR"
     ORG_ADMIN = "ORG_ADMIN"
 
+    @property
+    def is_manager(self) -> bool:
+        """An administrator, of the system or of an organization."""
+        return self in (Role.ADMIN, Role.ORG_ADMIN)
+
 
 class Account(Base):
     __tablename__ = "accounts"
@@ -38,6 +43,10 @@ class Account(Base):
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
         "RefreshToken", back_populates="account", cascade="all, delete-orphan"
     )
+
+    @property
+    def full_name(self) -> str | None:
+        return " ".join(part for part in (self.profile.first_name, self.profile.last_name) if part) or None
 
 
 class RefreshToken(Base):

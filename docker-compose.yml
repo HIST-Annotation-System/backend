@@ -79,7 +79,7 @@ services:
   api:
     <<: *backend
     # --reload is what the source bind mount below is for.
-    command: [ "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--reload" ]
+    command: [ "uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--reload" ]
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:8000:8000"
     volumes:

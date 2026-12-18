@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text, UniqueConstraint, false, func, select, true
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint, false, func, select
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 if TYPE_CHECKING:
@@ -13,7 +13,8 @@ if TYPE_CHECKING:
     from app.models.tag import HotspotTag, Tag
 
 from app.core.constants import NAME_MAX_LENGTH
-from app.models.base import Base, JsonType, NullableJsonType
+from app.models.base import Base, JsonType, NullableJsonType, str_enum
+from app.models.reannotation import ReannotationStatus
 from app.models.tag import TagDimension
 
 
@@ -46,10 +47,6 @@ class HotspotFeature(enum.StrEnum):
     TISSUE_FRACTION = "tissue_fraction"
 
 
-# Must stay >= the longest HotspotImageType value.
-HOTSPOT_IMAGE_TYPE_MAX_LENGTH = 8
-
-
 class SegmentationStatus(enum.StrEnum):
     """Where the model's run on a hotspot stands. It only ever moves out of `pending`.
 
@@ -62,8 +59,12 @@ class SegmentationStatus(enum.StrEnum):
     SKIPPED = "skipped"
 
 
-# Must stay >= the longest SegmentationStatus value.
-SEGMENTATION_STATUS_MAX_LENGTH = 16
+class HotspotStatus(enum.StrEnum):
+    """Where a hotspot is in the review: tagged means both importance and accuracy are set."""
+
+    UNTAGGED = "untagged"
+    TO_REANNOTATE = "to_reannotate"
+    REANNOTATED = "reannotated"
 
 
 class Hotspot(Base):
@@ -94,14 +95,7 @@ class Hotspot(Base):
     image_width: Mapped[int]
     image_height: Mapped[int]
     image_type: Mapped[HotspotImageType] = mapped_column(
-        Enum(
-            HotspotImageType,
-            name="hotspot_image_type",
-            native_enum=False,
-            create_constraint=True,
-            length=HOTSPOT_IMAGE_TYPE_MAX_LENGTH,
-            values_callable=lambda types: [item.value for item in types],
-        ),
+        str_enum(HotspotImageType, length=8),
         default=HotspotImageType.PNG,
     )
     # Microns per pixel of the stored image, when the slide reports its resolution.
@@ -113,37 +107,19 @@ class Hotspot(Base):
     # Who marked it reannotated; null while it is not, for marks made before this was recorded, and once that
     # account is deleted.
     reannotated_by_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"), index=True)
-    # Reannotated one layer per annotator, with the verdict derived from their agreement (see
-    # app.services.hotspot_reannotation). False for hotspots annotated in the old shared way: they keep their pool and
-    # their manual mark.
-    layered: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     segmentation_status: Mapped[SegmentationStatus] = mapped_column(
-        Enum(
-            SegmentationStatus,
-            name="segmentation_status",
-            native_enum=False,
-            create_constraint=True,
-            length=SEGMENTATION_STATUS_MAX_LENGTH,
-            values_callable=lambda statuses: [item.value for item in statuses],
-        ),
+        str_enum(SegmentationStatus, length=16),
         default=SegmentationStatus.PENDING,
         server_default=SegmentationStatus.PENDING.value,
         index=True,
     )
     segmentation_error: Mapped[str | None] = mapped_column(Text)
-    # When a stack last sent the job to its worker; null until one has. See app.services.segmentation.
+    # When the job was last sent to the worker; null until it has been. See app.services.segmentation.
     segmentation_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # How sure the model is of its cells, averaged over them (0..1): of the outlines, and of the cell types (cells it
-    # gave no type left out). Set with every segmentation; null for a hotspot segmented before, until it is rescored.
+    # gave no type left out). Set with every segmentation.
     model_outline_confidence: Mapped[float | None]
     model_class_confidence: Mapped[float | None]
-    # Someone asked for the confidence to be worked out again (a whole folder at a time; see
-    # app.services.segmentation): the image goes to the model once more, and only the two means change.
-    confidence_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    # When that rescore was last sent to a worker; a lost one is sent again after the usual wait.
-    confidence_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Why the last rescore gave no confidence (another model drew the cells, the image failed, ...).
-    confidence_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     tag_links: Mapped[list["HotspotTag"]] = relationship(
@@ -171,6 +147,22 @@ class Hotspot(Base):
         return next((link.tag for link in self.tag_links if link.tag.dimension == dimension), None)
 
     @property
+    def status(self) -> HotspotStatus:
+        """Reannotated, or tagged once both dimensions have a tag (a hotspot holds at most one per dimension)."""
+        if self.reannotated_at is not None:
+            return HotspotStatus.REANNOTATED
+        if all(self.dimension_tag(dimension) is not None for dimension in TagDimension):
+            return HotspotStatus.TO_REANNOTATE
+        return HotspotStatus.UNTAGGED
+
+    def reannotation_of(self, account_id: int) -> "HotspotReannotation | None":
+        return next((item for item in self.reannotations if item.account_id == account_id), None)
+
+    @property
+    def confirmed(self) -> list["HotspotReannotation"]:
+        return [item for item in self.reannotations if item.status == ReannotationStatus.CONFIRMED]
+
+    @property
     def assessed_by(self) -> str | None:
         """Who set the latest importance/accuracy verdict (None if nobody did, or the account is gone)."""
         verdicts = [link for link in self.tag_links if link.tag.dimension is not None]
@@ -185,10 +177,6 @@ class AnnotationKind(enum.StrEnum):
     EXCLUDED = "excluded"
 
 
-# Must stay >= the longest AnnotationKind value.
-ANNOTATION_KIND_MAX_LENGTH = 16
-
-
 class AnnotationSource(enum.StrEnum):
     """`model` is an outline as the model produced it, a starting point for the annotator; editing it makes it `human`."""
 
@@ -196,8 +184,6 @@ class AnnotationSource(enum.StrEnum):
     MODEL = "model"
 
 
-# Must stay >= the longest AnnotationSource value.
-ANNOTATION_SOURCE_MAX_LENGTH = 16
 MODEL_VERSION_MAX_LENGTH = 128
 
 
@@ -209,26 +195,12 @@ class HotspotAnnotation(Base):
     cell_type_id: Mapped[int | None] = mapped_column(ForeignKey("cell_types.id", ondelete="RESTRICT"), index=True)
     # Excluded areas have no cell type.
     kind: Mapped[AnnotationKind] = mapped_column(
-        Enum(
-            AnnotationKind,
-            name="annotation_kind",
-            native_enum=False,
-            create_constraint=True,
-            length=ANNOTATION_KIND_MAX_LENGTH,
-            values_callable=lambda kinds: [item.value for item in kinds],
-        ),
+        str_enum(AnnotationKind, length=16),
         default=AnnotationKind.CELL,
         server_default=AnnotationKind.CELL.value,
     )
     source: Mapped[AnnotationSource] = mapped_column(
-        Enum(
-            AnnotationSource,
-            name="annotation_source",
-            native_enum=False,
-            create_constraint=True,
-            length=ANNOTATION_SOURCE_MAX_LENGTH,
-            values_callable=lambda sources: [item.value for item in sources],
-        ),
+        str_enum(AnnotationSource, length=16),
         default=AnnotationSource.HUMAN,
         server_default=AnnotationSource.HUMAN.value,
     )
@@ -288,10 +260,6 @@ class HotspotBatchStatus(enum.StrEnum):
     FAILED = "failed"
 
 
-# Must stay >= the longest HotspotBatchStatus value.
-HOTSPOT_BATCH_STATUS_MAX_LENGTH = 16
-
-
 class HotspotBatch(Base):
     """Fixed-size squares of a slide being cut out into hotspots in the background.
 
@@ -309,14 +277,7 @@ class HotspotBatch(Base):
     boxes: Mapped[list[list[int]]] = mapped_column(JsonType)
     done: Mapped[int] = mapped_column(default=0)
     status: Mapped[HotspotBatchStatus] = mapped_column(
-        Enum(
-            HotspotBatchStatus,
-            name="hotspot_batch_status",
-            native_enum=False,
-            create_constraint=True,
-            length=HOTSPOT_BATCH_STATUS_MAX_LENGTH,
-            values_callable=lambda statuses: [item.value for item in statuses],
-        ),
+        str_enum(HotspotBatchStatus, length=16),
         default=HotspotBatchStatus.RUNNING,
         index=True,
     )

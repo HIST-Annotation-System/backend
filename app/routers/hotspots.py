@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 
 from app.core.constants import CONTENT_DISPOSITION_ATTACHMENT, MEDIA_TYPE_GEOJSON
@@ -13,13 +13,13 @@ from app.dependencies.services import (
     HotspotServiceDep,
     OrganizationServiceDep,
     TagServiceDep,
-    run_hotspot_batch,
+    start_hotspot_batch,
 )
+from app.models.hotspot import HotspotStatus
 from app.schemas.annotations import AnnotationCreate, AnnotationRead, AnnotationUpdate
 from app.schemas.hotspots import (
     BoxFeatures,
     BoxFeaturesRequest,
-    ConfidenceRescoreRead,
     HotspotBatchCreate,
     HotspotBatchRead,
     HotspotFolderCreate,
@@ -27,14 +27,12 @@ from app.schemas.hotspots import (
     HotspotFolderWrite,
     HotspotRead,
     HotspotSort,
-    HotspotStatus,
     HotspotUpdate,
     SortOrder,
 )
 from app.schemas.reannotation import AgreementRead, AgreementSettings
 from app.schemas.tags import HotspotTagsBulk
 from app.services.hotspot_images import UPLOAD_MAX_BYTES
-from app.services.hotspot_reader import read_hotspot
 from app.services.slide_analysis import MEDIA_TYPE_JPEG
 
 HOTSPOT_ANNOTATIONS_EXPORT_FILENAME = "annotations_hotspot_{hotspot_id}.geojson"
@@ -65,19 +63,6 @@ def rename_folder(folder_id: uuid.UUID, data: HotspotFolderWrite, service: Hotsp
 @router.delete("/hotspot-folders/{folder_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_folder(folder_id: uuid.UUID, service: HotspotServiceDep, _manager: ManagerDep) -> None:
     service.delete_folder(folder_id)
-
-
-@router.post(
-    "/hotspot-folders/{folder_id}/confidence-rescore",
-    response_model=ConfidenceRescoreRead,
-    status_code=status.HTTP_202_ACCEPTED,
-)
-def rescore_folder_confidence(
-    folder_id: uuid.UUID, service: HotspotServiceDep, _manager: ManagerDep
-) -> ConfidenceRescoreRead:
-    """Sends the folder's segmented hotspots to the model again for its confidence in their cells; the results come
-    in over the next minutes (a few hotspots at a time, after any waiting for their first segmentation)."""
-    return ConfidenceRescoreRead(queued=service.request_confidence_rescore(folder_id))
 
 
 @router.post("/hotspot-folders/{folder_id}/images", response_model=HotspotRead, status_code=status.HTTP_201_CREATED)
@@ -112,12 +97,12 @@ def tag_hotspots(data: HotspotTagsBulk, service: TagServiceDep, user: CurrentUse
 
 @router.post("/hotspot-batches", response_model=HotspotBatchRead, status_code=status.HTTP_202_ACCEPTED)
 def create_hotspot_batch(
-    data: HotspotBatchCreate, service: HotspotServiceDep, resources: ResourcesDep
+    data: HotspotBatchCreate, service: HotspotServiceDep, resources: ResourcesDep, background: BackgroundTasks
 ) -> HotspotBatchRead:
     """Start cutting slide squares out into hotspots; a retry with the same id returns that batch."""
     batch, created = service.create_batch(data)
     if created:
-        resources.hotspot_pool.submit(run_hotspot_batch, resources, batch.id)
+        background.add_task(start_hotspot_batch, resources, batch.id)
     return batch
 
 
@@ -159,13 +144,13 @@ def delete_hotspot(hotspot_id: uuid.UUID, service: HotspotServiceDep, _manager: 
 def add_hotspot_tag(hotspot_id: uuid.UUID, tag_id: int, service: TagServiceDep, user: CurrentUserDep) -> HotspotRead:
     """A core tag replaces the hotspot's tag of the same dimension."""
     (hotspot,) = service.tag_hotspots([hotspot_id], [tag_id], [], user)
-    return read_hotspot(hotspot, user)
+    return HotspotRead.of(hotspot, user)
 
 
 @router.delete("/hotspots/{hotspot_id}/tags/{tag_id}", response_model=HotspotRead)
 def remove_hotspot_tag(hotspot_id: uuid.UUID, tag_id: int, service: TagServiceDep, user: CurrentUserDep) -> HotspotRead:
     (hotspot,) = service.tag_hotspots([hotspot_id], [], [tag_id], user)
-    return read_hotspot(hotspot, user)
+    return HotspotRead.of(hotspot, user)
 
 
 @router.get("/hotspots/{hotspot_id}/image")

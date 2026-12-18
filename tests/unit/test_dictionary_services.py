@@ -1,7 +1,6 @@
 """Organizations, tags and cell types: the lists administrators maintain, and their invariants."""
 
 import uuid
-from datetime import UTC, datetime
 
 import pytest
 from conftest import Factory
@@ -137,15 +136,14 @@ class TestCellTypes:
         with pytest.raises(ValidationError):
             CellTypeCreate(name=raw)
 
-    def test_create_list_get(self, service: CellTypeService) -> None:
-        b = service.create_cell_type(CellTypeCreate(name="B"))
+    def test_create_and_list(self, service: CellTypeService) -> None:
+        service.create_cell_type(CellTypeCreate(name="B"))
         service.create_cell_type(CellTypeCreate(name="A"))
         assert [t.name for t in service.list_cell_types()] == ["A", "B"]
-        assert service.get_cell_type(b.id).name == "B"
 
     def test_unknown(self, service: CellTypeService) -> None:
         with pytest.raises(NotFoundError):
-            service.get_cell_type(42)
+            service.delete_cell_type(42)
 
     def test_names_are_unique_ignoring_case(self, service: CellTypeService) -> None:
         service.create_cell_type(CellTypeCreate(name="Lymphocyte"))
@@ -308,22 +306,6 @@ class TestTags:
             service.tag_hotspots([hotspot.id], add=[999, 998], remove=[], user=factory.account())
         with pytest.raises(NotFoundError, match="Hotspots do not exist"):
             service.tag_hotspots([uuid.uuid4()], add=[core["low"]], remove=[], user=factory.account())
-
-    def test_changed_verdict_sends_a_manually_reannotated_hotspot_back(
-        self, service: TagService, core: dict[str, int], factory: Factory
-    ) -> None:
-        user = factory.account(Role.ADMIN)
-        folder = factory.folder(factory.organization())
-        legacy = factory.hotspot(folder, layered=False, reannotated_at=datetime.now(UTC), reannotated_by_id=user.id)
-        layered = factory.hotspot(folder, layered=True, reannotated_at=datetime.now(UTC))
-        custom = service.create_tag(TagCreate(name="Mitosis", weight=1), user)
-
-        service.tag_hotspots([legacy.id, layered.id], add=[custom.id], remove=[], user=user)
-        assert legacy.reannotated_at is not None  # a custom tag is not a verdict
-
-        service.tag_hotspots([legacy.id, layered.id], add=[core["wrong"]], remove=[], user=user)
-        assert (legacy.reannotated_at, legacy.reannotated_by_id) == (None, None)
-        assert layered.reannotated_at is not None
 
     def test_hotspots_of_other_organizations_are_out_of_scope(
         self, session: Session, core: dict[str, int], factory: Factory

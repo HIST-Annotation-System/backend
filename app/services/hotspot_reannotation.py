@@ -12,23 +12,29 @@ from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
 
-from app.exceptions.errors import ConflictError, InvalidInputError, NotFoundError
+from app.exceptions.errors import ConflictError, NotFoundError
 from app.models.account import Account
 from app.models.hotspot import AnnotationKind, AnnotationSource, Hotspot, HotspotAnnotation, SegmentationStatus
 from app.models.organization import Organization
 from app.models.reannotation import HotspotAgreement, HotspotReannotation, ReannotationStatus
 from app.repositories.hotspots import HotspotRepository
 from app.repositories.organizations import OrganizationRepository
-from app.schemas.reannotation import AgreementRead, AgreementSettings
+from app.schemas.reannotation import (
+    AgreementRead,
+    AgreementSettings,
+    AnnotatorFiguresRead,
+    ParticipantRead,
+    ReannotationSummary,
+)
 from app.services.agreement import Cell, compute, polygon_of
-from app.services.hotspot_reader import RATING_MANAGER_ROLES
-from app.services.hotspots import require_hotspot
-from app.services.reannotation_read import MIN_CONFIRMED, agreement_read, confirmed_of, metric_value
+from app.services.hotspots import HOTSPOT_NOT_FOUND, require_hotspot
+from app.services.organizations import ORGANIZATION_NOT_FOUND
 
-NOT_LAYERED = "This hotspot was annotated before layers existed; it is marked reannotated by hand."
 SEGMENTATION_PENDING = "The model is still segmenting this hotspot; start once its cells have arrived."
 NOT_STARTED = "You have not started reannotating this hotspot."
-ORGANIZATION_NOT_FOUND = "Organization {organization_id} does not exist."
+
+# A hotspot is fully reannotated once at least this many annotators have confirmed and agree enough.
+MIN_CONFIRMED = 3
 
 
 def _cell(annotation: HotspotAnnotation) -> Cell:
@@ -50,8 +56,8 @@ class HotspotReannotationService:
 
     def start(self, hotspot_id: uuid.UUID, user: Account) -> AgreementRead:
         """Gives `user` a layer of their own, copied from the model's cells (nothing happens if they have one)."""
-        hotspot = self._require_layered(hotspot_id)
-        if self._own(hotspot, user) is not None:
+        hotspot = require_hotspot(self._hotspots, hotspot_id)
+        if hotspot.reannotation_of(user.id) is not None:
             return self._read(hotspot, user)
         if hotspot.segmentation_status == SegmentationStatus.PENDING:
             raise ConflictError(SEGMENTATION_PENDING)
@@ -89,8 +95,7 @@ class HotspotReannotationService:
         return AgreementSettings(metric=organization.agreement_metric, threshold=organization.agreement_threshold)
 
     def update_settings(self, organization_id: int, settings: AgreementSettings) -> AgreementSettings:
-        """Judges the organization's hotspots again by the new settings, from the figures already worked out (or, when
-        the chosen one was not worked out yet, from the cells)."""
+        """Judges the organization's hotspots again by the new settings, from the figures already worked out."""
         organization = self._require_organization(organization_id)
         organization.agreement_metric, organization.agreement_threshold = settings.metric, settings.threshold
         hotspots = list(self._hotspots.list_judged(organization_id))
@@ -99,18 +104,14 @@ class HotspotReannotationService:
             if agreement is None:
                 continue
             agreement.metric, agreement.threshold = settings.metric, settings.threshold
-            value = metric_value(agreement)
-            if value is None:
-                self._judge(hotspot, None)
-            else:
-                self._apply(hotspot, value >= settings.threshold, None)
+            self._apply(hotspot, agreement.value >= settings.threshold, None)
         self._hotspots.save_all(hotspots)
         self._organizations.save(organization)
         return settings
 
     def _set_status(self, hotspot_id: uuid.UUID, user: Account, status: ReannotationStatus) -> AgreementRead:
-        hotspot = self._require_layered(hotspot_id)
-        own = self._own(hotspot, user)
+        hotspot = require_hotspot(self._hotspots, hotspot_id)
+        own = hotspot.reannotation_of(user.id)
         if own is None:
             raise ConflictError(NOT_STARTED)
         own.status = status
@@ -121,7 +122,7 @@ class HotspotReannotationService:
 
     def _judge(self, hotspot: Hotspot, actor: Account | None) -> None:
         """Works out the agreement of those who confirmed, and with it whether the hotspot is fully reannotated."""
-        confirmed = confirmed_of(hotspot)
+        confirmed = hotspot.confirmed
         if len(confirmed) < MIN_CONFIRMED:
             hotspot.agreement = None
             self._apply(hotspot, False, actor)
@@ -147,7 +148,7 @@ class HotspotReannotationService:
         }
         agreement.metric, agreement.threshold = organization.agreement_metric, organization.agreement_threshold
         hotspot.agreement = agreement
-        self._apply(hotspot, (metric_value(agreement) or 0) >= agreement.threshold, actor)
+        self._apply(hotspot, agreement.value >= agreement.threshold, actor)
 
     @staticmethod
     def _apply(hotspot: Hotspot, ready: bool, actor: Account | None) -> None:
@@ -157,8 +158,37 @@ class HotspotReannotationService:
         elif hotspot.reannotated_at is None:
             hotspot.reannotated_at, hotspot.reannotated_by_id = datetime.now(UTC), actor.id if actor else None
 
-    def _read(self, hotspot: Hotspot, viewer: Account) -> AgreementRead:
-        return agreement_read(hotspot, viewer, per_annotator=viewer.role in RATING_MANAGER_ROLES)
+    @staticmethod
+    def _read(hotspot: Hotspot, viewer: Account) -> AgreementRead:
+        """Managers also see each confirmed annotator's figures and changes."""
+        participants = sorted(hotspot.reannotations, key=lambda item: item.started_at)
+        accounts = {item.account_id: item.account for item in participants}
+        annotators = None
+        if viewer.role.is_manager:
+            stored = hotspot.agreement.per_annotator if hotspot.agreement else {}
+            annotators = [
+                AnnotatorFiguresRead(
+                    account_id=account.id, username=account.username, full_name=account.full_name, **figures
+                )
+                for account_id, figures in stored.items()
+                if (account := accounts.get(int(account_id))) is not None
+            ]
+        return AgreementRead(
+            **ReannotationSummary.of(hotspot, viewer).model_dump(),
+            min_confirmed=MIN_CONFIRMED,
+            ready=hotspot.reannotated_at is not None,
+            participants=[
+                ParticipantRead(
+                    account_id=item.account_id,
+                    username=item.account.username,
+                    full_name=item.account.full_name,
+                    status=item.status,
+                    confirmed_at=item.confirmed_at,
+                )
+                for item in participants
+            ],
+            annotators=annotators,
+        )
 
     def _model_cells(self, hotspot_id: uuid.UUID) -> Sequence[HotspotAnnotation]:
         return [
@@ -167,19 +197,12 @@ class HotspotReannotationService:
             if item.source == AnnotationSource.MODEL and item.kind == AnnotationKind.CELL
         ]
 
-    @staticmethod
-    def _own(hotspot: Hotspot, user: Account) -> HotspotReannotation | None:
-        return next((item for item in hotspot.reannotations if item.account_id == user.id), None)
-
-    def _require_layered(self, hotspot_id: uuid.UUID) -> Hotspot:
-        hotspot = require_hotspot(self._hotspots, hotspot_id)
-        if not hotspot.layered:
-            raise InvalidInputError(NOT_LAYERED)
-        return hotspot
-
     def _organization_of(self, hotspot: Hotspot) -> Organization:
         folder = self._hotspots.get_folder(hotspot.folder_id)
-        return self._require_organization(folder.organization_id if folder else 0)
+        if folder is None:
+            # Deleted meanwhile, and its hotspots with it.
+            raise NotFoundError(HOTSPOT_NOT_FOUND.format(hotspot_id=hotspot.id))
+        return self._require_organization(folder.organization_id)
 
     def _require_organization(self, organization_id: int) -> Organization:
         organization = self._organizations.get(organization_id)

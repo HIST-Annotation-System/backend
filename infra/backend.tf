@@ -218,11 +218,7 @@ resource "aws_ssm_parameter" "backend_env" {
 
   value = <<-EOT
     ENVIRONMENT=production
-    PROJECT_NAME=Backend API
-    API_V1_STR=/api/v1
     LOG_LEVEL=INFO
-    # The frontend is served from the same origin (CloudFront), so no cross-origin requests are allowed.
-    BACKEND_CORS_ORIGINS=[]
     BUCKET_ENDPOINT=https://s3.${var.aws_region}.amazonaws.com
     BUCKET_ACCESS_KEY=${aws_iam_access_key.app.id}
     BUCKET_SECRET_KEY=${aws_iam_access_key.app.secret}
