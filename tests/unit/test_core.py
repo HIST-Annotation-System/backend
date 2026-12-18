@@ -21,6 +21,7 @@ from app.exceptions.errors import (
     StorageObjectMissing,
     register_exception_handlers,
 )
+from app.main import _LazyASGIApp
 
 
 class TestParseIfMatch:
@@ -86,6 +87,21 @@ class TestConfig:
             JWT_ALGORITHM="HS256",
         )
         assert settings.DATABASE_URL.render_as_string(hide_password=False) == "postgresql+psycopg://user:pw@db:6543/wsi"
+
+
+class TestLazyASGIApp:
+    def test_creates_the_application_on_first_request(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from app import main
+
+        application = FastAPI()
+
+        @application.get("/health")
+        def health() -> dict[str, str]:
+            return {"status": "ok"}
+
+        monkeypatch.setattr(main, "create_app", lambda: application)
+        with TestClient(_LazyASGIApp()) as client:
+            assert client.get("/health").json() == {"status": "ok"}
 
 
 class TestErrors:

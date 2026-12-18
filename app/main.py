@@ -2,6 +2,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from starlette.types import Receive, Scope, Send
 
 from app.core.config import Settings, get_settings
 from app.core.constants import API_PREFIX
@@ -73,3 +74,16 @@ def create_app(
         return {"status": "ok", "environment": settings.ENVIRONMENT, "version": settings.GIT_SHA}
 
     return app
+
+
+class _LazyASGIApp:
+    def __init__(self) -> None:
+        self._app: FastAPI | None = None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self._app is None:
+            self._app = create_app()
+        await self._app(scope, receive, send)
+
+
+app = _LazyASGIApp()
